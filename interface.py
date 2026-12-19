@@ -1,3 +1,4 @@
+
 import json
 from pathlib import Path
 from PySide6.QtCore import Qt,QObject,Signal,QPointF,QRectF
@@ -16,6 +17,7 @@ class Theme:
     BLUE="#86b1ee"
     ORANGE="#dcb17a"
     RED="#e1757e"
+    YELLOW="#e6c75a"
     SELECTED="#35465e"
     STYLESHEET="""
     QWidget{background:#22252b;color:#dce0e7;font-family:'Segoe UI';font-size:11px;}
@@ -103,6 +105,15 @@ class Widgets:
                 if not action.toolTip():action.setToolTip(text)
                 action.setText(shortened)
         menu.setMaximumWidth(width);menu.setToolTipsVisible(True);menu.adjustSize()
+class ModeButton(QPushButton):
+    leftClicked=Signal()
+    rightClicked=Signal()
+    def mousePressEvent(self,event):
+        if event.button()==Qt.MouseButton.LeftButton:
+            self.leftClicked.emit();event.accept();return
+        if event.button()==Qt.MouseButton.RightButton:
+            self.rightClicked.emit();event.accept();return
+        super().mousePressEvent(event)
 class FloatingWindow(QFrame):
     def __init__(self,name,width=Theme.WIDTH,height=None):
         super().__init__(None,Qt.WindowType.Tool|Qt.WindowType.FramelessWindowHint|Qt.WindowType.WindowStaysOnTopHint)
@@ -130,21 +141,28 @@ class Toolbar(FloatingWindow):
     request=Signal(str,object)
     panel_requested=Signal(str)
     def __init__(self):
-        super().__init__("FloatingBar",Theme.WIDTH,40);self.buttons={};self.active_panel=None;self.project=ProjectSelector();self.project.request.connect(self.request.emit);layout=QHBoxLayout(self);layout.setContentsMargins(5,3,5,3);layout.setSpacing(2);layout.addWidget(self.project);separator=QFrame();separator.setFixedSize(1,20);separator.setStyleSheet(f"background:{Theme.BORDER};border:none;");layout.addWidget(separator)
-        for name,text,tooltip in [("transfer","↑ Transfer","Detectar y transferir archivos"),("receiver","↓ Receive","Activar o desactivar recepción"),("build","BUILD","Compilar o ejecutar"),("versions","◷","Versiones"),("settings","⚙","Configuración")]:
-            button=Widgets.button(text,lambda key=name:self.panel_requested.emit(key),tooltip,checkable=True);self.buttons[name]=button;layout.addWidget(button)
-        self.buttons["versions"].setFixedWidth(28);self.buttons["settings"].setFixedWidth(28);layout.addStretch();self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu);self.customContextMenuRequested.connect(self.context_menu)
+        super().__init__("FloatingBar",Theme.WIDTH,40);self.buttons={};self.active_panel=None;self.transfer_active=False;self.receiver_active=False;self.project=ProjectSelector();self.project.request.connect(self.request.emit);layout=QHBoxLayout(self);layout.setContentsMargins(5,3,5,3);layout.setSpacing(2);layout.addWidget(self.project);separator=QFrame();separator.setFixedSize(1,20);separator.setStyleSheet(f"background:{Theme.BORDER};border:none;");layout.addWidget(separator)
+        for name,label,tooltip in [("transfer","↑ Transfer","Activar o detener transferencia"),("receiver","↓ Receive","Activar o detener recepción"),("build","BUILD","Compilar o ejecutar"),("versions","◷","Versiones"),("settings","⚙","Configuración")]:
+            if name in ("transfer","receiver"):
+                button=ModeButton(label);button.setToolTip(tooltip);button.leftClicked.connect(lambda key=name:self.request.emit("transfer_toggle" if key=="transfer" else "receive_toggle",not (self.transfer_active if key=="transfer" else self.receiver_active)));button.rightClicked.connect(lambda key=name:self.panel_requested.emit(key))
+            else:button=Widgets.button(label,lambda key=name:self.panel_requested.emit(key),tooltip,checkable=True)
+            self.buttons[name]=button;layout.addWidget(button)
+        layout.addStretch();self.terminal_button=Widgets.button(">_",lambda:self.request.emit("terminal_open",None),"Abrir PowerShell en el directorio del proyecto");self.terminal_button.setFixedSize(27,26);self.terminal_button.setStyleSheet("QPushButton{font-family:Consolas;font-weight:600;}");self.close_button=Widgets.button("×",lambda:self.request.emit("quit",None),"Cerrar CodeReceiver");self.close_button.setFixedSize(24,26);self.close_button.setStyleSheet("QPushButton:hover{background:#633b42;color:#ffffff;}");layout.addWidget(self.terminal_button);layout.addWidget(self.close_button);self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu);self.customContextMenuRequested.connect(self.context_menu);self.refresh_modes()
     def context_menu(self,position):
         menu=QMenu(self);close=menu.addAction("Salir de CodeReceiver");Widgets.fit_menu(menu)
         if menu.exec(self.mapToGlobal(position))==close:self.request.emit("quit",None)
+    def refresh_modes(self):
+        transfer=self.buttons["transfer"];receiver=self.buttons["receiver"];transfer.setStyleSheet(f"color:{Theme.YELLOW};font-weight:600;" if self.transfer_active else "");receiver.setStyleSheet(f"color:{Theme.BLUE};font-weight:600;" if self.receiver_active else "");transfer.setToolTip("TRANSFER ON · Clic izquierdo para detener · Clic derecho para abrir panel" if self.transfer_active else "TRANSFER OFF · Clic izquierdo para activar · Clic derecho para abrir panel");receiver.setToolTip("RECEIVE ON · Clic izquierdo para detener · Clic derecho para abrir panel" if self.receiver_active else "RECEIVE OFF · Clic izquierdo para activar · Clic derecho para abrir panel")
+    def set_transfer_active(self,active):self.transfer_active=bool(active);self.refresh_modes()
+    def set_receiver_active(self,active):self.receiver_active=bool(active);self.refresh_modes()
     def set_panel(self,name):
         self.active_panel=name
-        for key,button in self.buttons.items():button.setChecked(key==name)
+        for key,button in self.buttons.items():
+            if key not in ("transfer","receiver"):button.setChecked(key==name)
     def configure(self,configuration):self.project.configure(configuration)
     def set_status(self,message,level="success"):self.project.set_status(message,level)
     def set_locked(self,locked):self.project.setEnabled(not locked)
-    def set_receiver_active(self,active):
-        button=self.buttons["receiver"];button.setStyleSheet(f"color:{Theme.GREEN};" if active else "");button.setToolTip("RECEIVE ON · Clic para detener" if active else "RECEIVE OFF · Clic para activar")
+    def set_receiver_active_legacy(self,active):self.set_receiver_active(active)
 class FloatingPanel(FloatingWindow):
     request=Signal(str,object)
     closed=Signal()
@@ -227,7 +245,7 @@ class ReceiverPanel(FloatingPanel):
     def set_files(self,items,save_enabled=None):
         self.entries=list(items);self.files.populate(items);self.update_controls()
     def update_controls(self):
-        self.indicator.setText("● ON" if self.receiving else "● OFF");self.indicator.setStyleSheet(f"color:{Theme.GREEN if self.receiving else Theme.MUTED};font-size:10px;")
+        self.indicator.setText("● ON" if self.receiving else "● OFF");self.indicator.setStyleSheet(f"color:{Theme.BLUE if self.receiving else Theme.MUTED};font-size:10px;")
         messages={"off":"Escaneo desactivado","filename":"Selecciona el nombre de un archivo .cpp, .hpp o .py","creating":"Creando archivo nuevo","waiting":"Esperando código en el portapapeles","saving":"Guardando código"};message=messages.get(self.stage,"")
         if self.target:message+=f"\n{self.target}"
         self.target_label.setText(message);self.target_label.setToolTip(message);self.target_label.setStyleSheet(f"color:{Theme.BLUE if self.stage=='saving' else Theme.GREEN if self.stage=='waiting' else Theme.MUTED};font-size:10px;");saved=sum(entry.get("status") in ("saved","unchanged") for entry in self.entries);self.counter.setText(f"{saved} guardados · {len(self.entries)} detectados");self.clear_button.setEnabled(bool(self.entries) and not self.busy);self.authorize.setEnabled(not self.busy)
@@ -459,12 +477,14 @@ class Interface(QObject):
         panel=self.panels.get(name)
         if panel is not None and hasattr(panel,"set_busy"):panel.set_busy(busy)
     def set_locked(self,locked):self.toolbar.set_locked(locked)
-    def set_transfer_scanning(self,active):self.transfer.set_scanning(active)
+    def set_transfer_scanning(self,active):
+        self.transfer.set_scanning(active);self.toolbar.set_transfer_active(active)
     def set_transfer_countdown(self,active):self.transfer.set_countdown(active)
     def set_transfer_files(self,items):self.transfer.set_files(items)
     def get_transfer_paths(self):return self.transfer.get_paths()
     def set_received(self,items,save_enabled=None):self.receiver.set_files(items)
-    def set_receiving(self,active):self.receiver.set_receiving(active);self.toolbar.set_receiver_active(active)
+    def set_receiving(self,active):
+        self.receiver.set_receiving(active);self.toolbar.set_receiver_active(active)
     def set_receive_stage(self,stage,target=None):self.receiver.set_stage(stage,target)
     def set_build_command(self,command):self.build.set_command(command)
     def set_build_result(self,result):self.build.set_result(result)

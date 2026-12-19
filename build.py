@@ -1,162 +1,88 @@
-import os,sys,re,time,json,uuid,base64,tempfile,subprocess,threading,ctypes
+import os,sys,re,time,json,base64,tempfile,subprocess,threading
 from pathlib import Path
-from ctypes import wintypes
-from infrastructure import Cancellation,write_json,atomic_write,normalize_text,safe_path,is_link
+from infrastructure import Cancellation,atomic_write,normalize_text,safe_path,is_link
 from python import PythonFilePolicy
-class ConsoleInput:
-    KEY_EVENT=1
-    VK_F12=0x7B
-    class KeyEvent(ctypes.Structure):
-        _fields_=[("down",wintypes.BOOL),("repeat",wintypes.WORD),("key",wintypes.WORD),("scan",wintypes.WORD),("character",wintypes.WCHAR),("control",wintypes.DWORD)]
-    @classmethod
-    def send(cls,pid):
-        class InputUnion(ctypes.Union):
-            _fields_=[("key",cls.KeyEvent),("padding",ctypes.c_byte*16)]
-        class InputRecord(ctypes.Structure):
-            _fields_=[("type",wintypes.WORD),("event",InputUnion)]
-        kernel=ctypes.WinDLL("kernel32",use_last_error=True);user=ctypes.WinDLL("user32",use_last_error=True)
-        kernel.AttachConsole.argtypes=[wintypes.DWORD];kernel.AttachConsole.restype=wintypes.BOOL
-        kernel.CreateFileW.argtypes=[wintypes.LPCWSTR,wintypes.DWORD,wintypes.DWORD,ctypes.c_void_p,wintypes.DWORD,wintypes.DWORD,wintypes.HANDLE];kernel.CreateFileW.restype=wintypes.HANDLE
-        kernel.WriteConsoleInputW.argtypes=[wintypes.HANDLE,ctypes.POINTER(InputRecord),wintypes.DWORD,ctypes.POINTER(wintypes.DWORD)];kernel.WriteConsoleInputW.restype=wintypes.BOOL
-        kernel.CloseHandle.argtypes=[wintypes.HANDLE];kernel.CloseHandle.restype=wintypes.BOOL
-        kernel.FreeConsole()
-        if not kernel.AttachConsole(int(pid)):raise ctypes.WinError(ctypes.get_last_error())
-        handle=None
-        try:
-            handle=kernel.CreateFileW("CONIN$",0xC0000000,3,None,3,0,None)
-            if not handle or handle==ctypes.c_void_p(-1).value:raise ctypes.WinError(ctypes.get_last_error())
-            records=(InputRecord*2)();scan=user.MapVirtualKeyW(cls.VK_F12,0)
-            for index,down in enumerate((True,False)):
-                records[index].type=cls.KEY_EVENT;records[index].event.key=cls.KeyEvent(down,1,cls.VK_F12,scan,"\0",0)
-            written=wintypes.DWORD()
-            if not kernel.WriteConsoleInputW(handle,records,2,ctypes.byref(written)) or written.value!=2:raise ctypes.WinError(ctypes.get_last_error())
-        finally:
-            if handle and handle!=ctypes.c_void_p(-1).value:kernel.CloseHandle(handle)
-            kernel.FreeConsole()
-class InteractiveTerminal:
+class BuildTerminal:
     SCRIPT=r"""
-$global:CRFolder='__FOLDER__'
-$Host.UI.RawUI.WindowTitle='CodeReceiver - PowerShell'
+$job=[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('__JOB__')) | ConvertFrom-Json
+$Host.UI.RawUI.WindowTitle=$job.title
 [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
-$global:OutputEncoding=[Console]::OutputEncoding
-function global:Invoke-CodeReceiverJob {
-    $jobPath=Join-Path $global:CRFolder 'job.json'
-    if(-not(Test-Path -LiteralPath $jobPath)){return}
-    $j=Get-Content -LiteralPath $jobPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    $log=Join-Path $global:CRFolder ($j.id+'.log')
-    $started=Join-Path $global:CRFolder ($j.id+'.started')
-    $result=Join-Path $global:CRFolder ($j.id+'.done')
-    Remove-Item -LiteralPath $jobPath -ErrorAction Stop
-    [IO.File]::WriteAllText($started,'1')
-    $code=1
-    try{
-        Set-Location -LiteralPath $j.cwd -ErrorAction Stop
-        $exe=Get-Command -Name $j.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
-        $arguments=@($j.args)
-        Write-Host ''
-        Write-Host ('> '+$exe.Source+' '+($arguments -join ' ')) -ForegroundColor Cyan
-        $global:LASTEXITCODE=0
-        & $exe.Source @arguments 2>&1 | ForEach-Object { $_.ToString() } | Tee-Object -FilePath $log
-        $code=[int]$global:LASTEXITCODE
-    }
-    catch{
-        $_.ToString() | Tee-Object -FilePath $log -Append
-        $code=1
-    }
-    finally{
-        if($code -eq 0){Write-Host 'Proceso completado.' -ForegroundColor Green}
-        else{Write-Host ('Proceso finalizado con error '+$code) -ForegroundColor Red}
-        [IO.File]::WriteAllText($result+'.tmp',[string]$code)
-        Move-Item -LiteralPath ($result+'.tmp') -Destination $result -Force
-    }
-}
+$OutputEncoding=[Console]::OutputEncoding
+$ErrorActionPreference='Continue'
+$code=1
 try{
-    Import-Module PSReadLine -ErrorAction Stop
-    Set-PSReadLineKeyHandler -Key F12 -ScriptBlock {
-        if(Test-Path -LiteralPath (Join-Path $global:CRFolder 'job.json')){
-            $line=$null
-            $cursor=0
-            [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line,[ref]$cursor)
-            if([string]::IsNullOrWhiteSpace($line)){
-                [Microsoft.PowerShell.PSConsoleReadLine]::RevertLine()
-                [Microsoft.PowerShell.PSConsoleReadLine]::Insert('Invoke-CodeReceiverJob')
-                [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
-            }
+    Set-Location -LiteralPath $job.cwd -ErrorAction Stop
+    $exe=Get-Command -Name $job.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    $arguments=@($job.args)
+    Write-Host ('PS '+(Get-Location).Path+'> '+$exe.Source+' '+($arguments -join ' ')) -ForegroundColor Cyan
+    $global:LASTEXITCODE=0
+    & $exe.Source @arguments 2>&1 | ForEach-Object {
+        if($_ -is [System.Management.Automation.ErrorRecord]){
+            $text=$_.ToString()
+            Write-Host $text -ForegroundColor Red
         }
+        else{
+            $text=$_.ToString()
+            if($text -match '\berror\b|fatal error|Traceback|Exception'){Write-Host $text -ForegroundColor Red}
+            elseif($text -match '\bwarning\b'){Write-Host $text -ForegroundColor Yellow}
+            else{Write-Host $text}
+        }
+        [System.IO.File]::AppendAllText($job.log,$text+[Environment]::NewLine,[System.Text.UTF8Encoding]::new($false))
     }
-    [IO.File]::WriteAllText((Join-Path $global:CRFolder 'ready'),'1')
+    $code=[int]$global:LASTEXITCODE
 }
 catch{
-    [IO.File]::WriteAllText((Join-Path $global:CRFolder 'terminal.error'),$_.ToString())
+    $text=$_.ToString()
+    Write-Host $text -ForegroundColor Red
+    [System.IO.File]::AppendAllText($job.log,$text+[Environment]::NewLine,[System.Text.UTF8Encoding]::new($false))
+    $code=1
 }
-Write-Host 'CodeReceiver - PowerShell interactivo' -ForegroundColor Cyan
-Invoke-CodeReceiverJob
+if($code -eq 0){Write-Host 'Proceso completado.' -ForegroundColor Green}
+else{Write-Host ('Proceso finalizado con codigo '+$code) -ForegroundColor Red}
+exit $code
 """
     def __init__(self):
-        self.process=None;self.folder=None;self.lock=threading.RLock();self.state_lock=threading.RLock();self.closed=False
+        self.process=None;self.lock=threading.RLock();self.state_lock=threading.RLock();self.closed=False
     def running(self):
         with self.state_lock:return self.process is not None and self.process.poll() is None
-    def launch(self):
-        with self.state_lock:
-            if self.closed:raise RuntimeError("Controlador de terminal cerrado")
-            script=self.SCRIPT.replace("__FOLDER__",str(self.folder).replace("'","''"));encoded=base64.b64encode(script.encode("utf-16le")).decode("ascii");self.process=subprocess.Popen(["powershell.exe","-NoLogo","-NoProfile","-NoExit","-EncodedCommand",encoded],creationflags=subprocess.CREATE_NEW_CONSOLE);return self.process
-    def notify(self,process):
-        interpreter=Path(sys.executable)
-        if interpreter.name.casefold()=="pythonw.exe" and interpreter.with_name("python.exe").is_file():interpreter=interpreter.with_name("python.exe")
-        result=subprocess.run([str(interpreter),str(Path(__file__).resolve()),"--console-input",str(process.pid)],capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW,timeout=5)
-        if result.returncode!=0:
-            message=result.stderr.decode("utf-8",errors="replace").strip();raise RuntimeError(message or "No se pudo comunicar con PowerShell")
     def read_log(self,path):
         if not path.is_file():return ""
         data=path.read_bytes()
         if data.startswith((b"\xff\xfe",b"\xfe\xff")):return normalize_text(data.decode("utf-16",errors="replace"))
         return normalize_text(data.decode("utf-8-sig",errors="replace"))
-    def wait_started(self,process,started,done,cancel):
-        deadline=time.monotonic()+15
-        while not started.exists() and not done.exists():
-            cancel.check()
-            if process.poll() is not None:raise RuntimeError("PowerShell se cerró antes de iniciar")
-            if time.monotonic()>=deadline:raise RuntimeError("PowerShell no inició el comando. Deja la terminal en un prompt vacío")
-            cancel.wait(.05)
     def run(self,cwd,executable,arguments,cancel=None,report=lambda message:None):
         cancel=cancel or Cancellation()
         with self.lock:
             cancel.check();cwd=Path(cwd).resolve(strict=True)
             if not cwd.is_dir():raise ValueError(f"Directorio inválido: {cwd}")
-            if self.closed:raise RuntimeError("Controlador de terminal cerrado")
-            existing=self.running()
-            if not existing:self.folder=Path(tempfile.mkdtemp(prefix="CodeReceiver_terminal_"))
-            folder=self.folder;identifier=uuid.uuid4().hex;log=folder/f"{identifier}.log";started=folder/f"{identifier}.started";done=folder/f"{identifier}.done";job=folder/"job.json";ready=folder/"ready";terminal_error=folder/"terminal.error"
-            if job.exists():raise RuntimeError("PowerShell tiene una operación pendiente")
-            write_json(job,{"id":identifier,"cwd":str(cwd),"exe":str(executable),"args":[str(arg) for arg in arguments]})
-            try:
-                if existing:
-                    process=self.process
-                    if terminal_error.exists():raise RuntimeError(self.read_log(terminal_error))
-                    if not ready.exists():raise RuntimeError("PowerShell todavía no está preparado")
-                    self.notify(process)
-                else:process=self.launch()
-                report(f"Ejecutando: {executable} {' '.join(map(str,arguments))}");self.wait_started(process,started,done,cancel)
-                while not done.exists():
-                    cancel.check()
-                    if process.poll() is not None:raise RuntimeError("PowerShell se cerró durante la ejecución")
-                    cancel.wait(.08)
-                return int(done.read_text(encoding="utf-8-sig").strip()),self.read_log(log)
-            except InterruptedError:
-                self.stop();raise
-            finally:
-                if job.exists():
-                    try:
-                        pending=json.loads(job.read_text(encoding="utf-8"))
-                        if pending.get("id")==identifier:job.unlink()
-                    except (OSError,ValueError):pass
+            with tempfile.TemporaryDirectory(prefix="CodeReceiver_build_") as directory:
+                log=Path(directory)/"output.log";job={"cwd":str(cwd),"exe":str(executable),"args":[str(argument) for argument in arguments],"log":str(log),"title":f"{cwd.name} - {Path(executable).stem}"};payload=base64.b64encode(json.dumps(job,ensure_ascii=False).encode("utf-8")).decode("ascii");script=self.SCRIPT.replace("__JOB__",payload);encoded=base64.b64encode(script.encode("utf-16le")).decode("ascii")
+                with self.state_lock:
+                    if self.closed:raise RuntimeError("Controlador BUILD cerrado")
+                    process=subprocess.Popen(["powershell.exe","-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",encoded],cwd=str(cwd),creationflags=subprocess.CREATE_NEW_CONSOLE,close_fds=True);self.process=process
+                report(f"Ejecutando: {executable} {subprocess.list2cmdline(job['args'])}")
+                try:
+                    while process.poll() is None:
+                        cancel.check()
+                        if cancel.wait(.08):cancel.check()
+                    cancel.check();code=process.returncode;output=self.read_log(log)
+                    if code!=0 and not output:output=f"El proceso {executable} finalizó con código {code} sin generar diagnósticos."
+                    return code,output
+                except InterruptedError:
+                    self.stop();raise
+                finally:
+                    with self.state_lock:
+                        if self.process is process:self.process=None
     def stop(self):
-        with self.state_lock:process=self.process;self.process=None
-        if process and process.poll() is None:
-            try:subprocess.run(["taskkill","/PID",str(process.pid),"/T","/F"],capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW,timeout=5)
-            except Exception:
-                try:process.kill()
-                except OSError:pass
+        with self.state_lock:process=self.process
+        if process is None or process.poll() is not None:return
+        try:subprocess.run(["taskkill","/PID",str(process.pid),"/T","/F"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW,timeout=5,check=False)
+        except Exception:pass
+        if process.poll() is None:
+            try:process.kill()
+            except OSError:pass
+        try:process.wait(timeout=3)
+        except subprocess.TimeoutExpired:pass
     def close(self):
         with self.state_lock:self.closed=True
         self.stop()
@@ -277,7 +203,8 @@ class CppBuild:
     def launch(self,path,cancel,report):
         cancel.check();path=Path(path).resolve(strict=True)
         if not path.is_file() or path.suffix.casefold()!=".exe":raise ValueError(f"Ejecutable inválido: {path}")
-        report(f"Iniciando {path.name}");process=subprocess.Popen([str(path)],cwd=str(path.parent),creationflags=subprocess.CREATE_NEW_PROCESS_GROUP);time.sleep(.35);code=process.poll()
+        report(f"Iniciando {path.name} en consola independiente")
+        process=subprocess.Popen([str(path)],cwd=str(path.parent),creationflags=subprocess.CREATE_NEW_CONSOLE,close_fds=True);time.sleep(.35);code=process.poll()
         if code is not None and code!=0:raise RuntimeError(f"{path.name} terminó inmediatamente con código {code}")
         return {"executable":str(path),"pid":process.pid,"launched":True,"process_running":code is None}
     def build(self,cancel,report):
@@ -345,7 +272,7 @@ class PythonBuild:
         cancel.check();report(f"Intérprete: {command['executable']}");code,output=self.terminal.run(command["cwd"],command["executable"],command["arguments"],cancel,report);return BuildResult.create(code,output,PythonDiagnostics)
 class BuildManager:
     def __init__(self,infrastructure):
-        self.clipboard=infrastructure.clipboard;self.terminal=InteractiveTerminal();self.engines={"C++":CppBuild(infrastructure,self.terminal),"Python":PythonBuild(infrastructure,self.terminal)};self.lock=threading.Lock()
+        self.clipboard=infrastructure.clipboard;self.terminal=BuildTerminal();self.engines={"C++":CppBuild(infrastructure,self.terminal),"Python":PythonBuild(infrastructure,self.terminal)};self.lock=threading.Lock()
     def engine(self,language):
         name=language if isinstance(language,str) else language.name
         if name not in self.engines:raise ValueError(f"BUILD no implementado para {name}")
@@ -367,10 +294,3 @@ class BuildManager:
             self.copy_diagnostics(result,report);report("BUILD finalizado correctamente" if result["success"] else "BUILD finalizado con errores");return result
         finally:self.lock.release()
     def close(self):self.terminal.close()
-if __name__=="__main__":
-    if len(sys.argv)==3 and sys.argv[1]=="--console-input":
-        try:ConsoleInput.send(int(sys.argv[2]))
-        except Exception as error:
-            if sys.stderr:sys.stderr.write(str(error))
-            sys.exit(1)
-    else:sys.exit(2)

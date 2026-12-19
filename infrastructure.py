@@ -476,7 +476,8 @@ class Browser:
         if self.foreground():return True
         try:
             if self.gui.IsIconic(self.handle):self.gui.ShowWindow(self.handle,self.constants.SW_RESTORE)
-            else:self.gui.ShowWindow(self.handle,self.constants.SW_SHOW)
+            elif self.gui.IsZoomed(self.handle):self.gui.ShowWindow(self.handle,self.constants.SW_SHOWMAXIMIZED)
+            else:self.gui.ShowWindow(self.handle,self.constants.SW_SHOWNORMAL)
             self.gui.SetForegroundWindow(self.handle)
         except Exception:pass
         return self.foreground()
