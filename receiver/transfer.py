@@ -1,9 +1,10 @@
-
-import time
+import os,time,tempfile,subprocess
+from pathlib import Path
 from infrastructure import normalize_chat_url
 from infra.brave_launcher import ensure_brave
 class TransferMixin:
     QUICK_MESSAGES={"Hola","Buenos días","Buenas tardes","Buenas noches","¿Cómo estás?","Muchas gracias","Continuemos.","Tengo una pregunta."}
+    COMMAND_ACTIONS={"__SEND_SOURCE_TREE__","__OPEN_PROJECT_ROOT__","__OPEN_PROJECT_SRC__"}
     def authorize_browser(self,payload=None):
         self.ensure_idle();handle=self.interface.choose_browser(self.browser.windows())
         if handle is None:return False
@@ -14,35 +15,89 @@ class TransferMixin:
     def require_browser(self):
         if not self.browser.authorized():self.authorize_browser()
         if not self.browser.authorized():raise RuntimeError("Debes autorizar una ventana de Brave")
-    def restore_transfer_scanner(self):
-        if self.closing or not self.project.root or self.transferring_scan:return
-        self.start_scanner("transfer");self.scanner.synchronize()
+    @staticmethod
+    def powershell_quote(value):
+        return "'"+str(value).replace("'","''")+"'"
+    def project_directory(self,relative="."):
+        root,_=self.ensure_project();directory=(root/relative).resolve(strict=True)
+        if not directory.is_dir():raise NotADirectoryError(str(directory))
+        try:directory.relative_to(root.resolve())
+        except ValueError:raise RuntimeError("El directorio está fuera del proyecto")
+        return directory
+    def open_project_vscode(self,relative="."):
+        self.ensure_idle();directory=self.project_directory(relative)
+        command=f"Set-Location -LiteralPath {self.powershell_quote(directory)};Write-Host 'Ejecutando: code .' -ForegroundColor Cyan;code ."
+        try:
+            subprocess.Popen(["powershell.exe","-NoLogo","-NoExit","-Command",command],cwd=str(directory),creationflags=subprocess.CREATE_NEW_CONSOLE)
+            self.status(f"PowerShell abierto · code . · {directory}","success")
+        except Exception as error:self.status(f"No se pudo abrir PowerShell: {error}","error")
     def send_quick_message(self,message):
-        self.ensure_idle()
-        message=str(message or "").strip()
+        self.ensure_idle();message=str(message or "").strip()
+        if message=="__OPEN_PROJECT_ROOT__":return self.open_project_vscode(".")
+        if message=="__OPEN_PROJECT_SRC__":return self.open_project_vscode("src")
+        if message=="__SEND_SOURCE_TREE__":return self.send_source_tree()
         if message not in self.QUICK_MESSAGES:raise ValueError("Mensaje rápido no válido")
         target=normalize_chat_url(self.configuration.get("chat_url"))
         if not target:raise RuntimeError("Configura la URL de ChatGPT en Configuración")
-        self.stop_scanner()
-        browser=self.browser
+        self.stop_scanner();browser=self.browser
         def work(cancel,report):
-            ensure_brave(browser,target,cancel,report)
-            report("Localizando conversación configurada")
-            browser.focus_composer(cancel,report,url=target)
-            cancel.check()
-            report("Comprobando que el editor esté vacío")
-            inserted=browser.paste_text([message],cancel,report,interval=browser.EDITOR_KEY_DELAY)
-            cancel.check()
+            ensure_brave(browser,target,cancel,report);report("Localizando conversación configurada");browser.focus_composer(cancel,report,url=target);cancel.check();report("Comprobando que el editor esté vacío");inserted=browser.paste_text([message],cancel,report,interval=browser.EDITOR_KEY_DELAY);cancel.check()
             if inserted!=len(message):raise RuntimeError("No se confirmó la longitud del mensaje insertado")
-            report("Verificando conversación y localizando Enviar")
-            submission=self.submit_transfer(cancel,report)
-            return {"message":message,"submission":submission}
+            report("Verificando conversación y localizando Enviar");submission=self.submit_transfer(cancel,report);return {"message":message,"submission":submission}
         def completed(value):
-            self.interface.set_authorized(self.browser.authorized())
-            submission=value["submission"]
+            self.interface.set_authorized(self.browser.authorized());submission=value["submission"]
             if submission.get("confirmed"):self.status(f"Mensaje enviado: {value['message']}","success")
-            else:self.status(submission.get("message","No se pudo confirmar el envío del mensaje"),"warning")
+            else:self.status(submission.get("message","No se pudo confirmar el envío"),"warning")
         self.run("quick_message",None,work,completed)
+    def source_tree_commands(self,language):
+        if language=="C++":
+            return "Write-Output '=== PROJECT ROOT ===';Get-ChildItem | Format-Table -AutoSize | Out-String -Width 4096;Set-Location -LiteralPath 'src';Write-Output '=== SRC DIRECTORY ===';Get-ChildItem | Format-Table -AutoSize | Out-String -Width 4096;Write-Output '=== SRC TREE ===';tree . /F"
+        if language=="Python":
+            return "Write-Output '=== PROJECT ROOT (main.py) ===';Get-ChildItem | Format-Table -AutoSize | Out-String -Width 4096;Write-Output '=== PROJECT TREE ===';tree . /F"
+        raise ValueError(f"Lenguaje no compatible: {language}")
+    def execute_source_tree(self,root,language,cancel,report):
+        descriptor,marker=tempfile.mkstemp(prefix="CodeReceiver-",suffix=".ready");os.close(descriptor);Path(marker).unlink()
+        commands=self.source_tree_commands(language)
+        script=f"$ErrorActionPreference='Stop';$OutputEncoding=[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new();Set-Location -LiteralPath {self.powershell_quote(root)};$output=(& {{ {commands} }} 2>&1 | Out-String -Width 4096);$output=$output.TrimEnd();Write-Host $output;Set-Clipboard -Value $output;[System.IO.File]::WriteAllText({self.powershell_quote(marker)},'READY',[System.Text.Encoding]::UTF8)"
+        report("Abriendo PowerShell y ejecutando los comandos de inspección")
+        try:
+            process=subprocess.Popen(["powershell.exe","-NoLogo","-NoExit","-Command",script],cwd=str(root),creationflags=subprocess.CREATE_NEW_CONSOLE)
+            deadline=time.monotonic()+90
+            while time.monotonic()<deadline:
+                cancel.check()
+                if Path(marker).is_file():break
+                if process.poll() is not None:raise RuntimeError(f"PowerShell terminó prematuramente con código {process.returncode}")
+                if cancel.wait(.15):cancel.check()
+            else:raise TimeoutError("PowerShell no terminó la inspección dentro del tiempo permitido")
+            cancel.check();output=self.clipboard.read()
+            if not output:raise RuntimeError("La terminal no produjo contenido en el portapapeles")
+            report(f"Inspección completada · {len(output)} caracteres copiados")
+            return output
+        finally:
+            try:Path(marker).unlink(missing_ok=True)
+            except OSError:pass
+    def send_source_tree(self):
+        self.ensure_idle();root,_=self.ensure_project();language=self.language_name
+        if language not in ("C++","Python"):raise RuntimeError(f"Lenguaje no compatible: {language}")
+        if language=="C++":self.project_directory("src")
+        target=normalize_chat_url(self.configuration.get("chat_url"))
+        if not target:raise RuntimeError("Configura la URL de ChatGPT")
+        self.require_browser();self.stop_scanner();browser=self.browser;self.status("Preparando inspección del proyecto","busy")
+        def work(cancel,report):
+            output=self.execute_source_tree(root,language,cancel,report);cancel.check()
+            ensure_brave(browser,target,cancel,report);report("Localizando conversación configurada");browser.focus_composer(cancel,report,url=target);cancel.check()
+            report("Pegando salida de PowerShell en ChatGPT")
+            inserted=browser.paste_text([output],cancel,report,interval=browser.EDITOR_KEY_DELAY)
+            if inserted!=len(output):raise RuntimeError(f"Salida incompleta · esperados {len(output)} caracteres · insertados {inserted}")
+            cancel.check();report("Verificando conversación y localizando Enviar");submission=self.submit_transfer(cancel,report)
+            return {"characters":len(output),"submission":submission}
+        def completed(value):
+            self.interface.set_authorized(self.browser.authorized());submission=value["submission"]
+            if submission.get("confirmed"):self.status(f"Estructura enviada · {value['characters']} caracteres","success")
+            else:self.status(submission.get("message","No se pudo confirmar el envío"),"warning")
+        def failed(message):
+            self.interface.set_authorized(self.browser.authorized());self.status(message,"error")
+        self.run("source_tree",None,work,completed,failed)
     def browser_diagnostics(self,payload=None):
         self.ensure_idle();self.require_browser();self.stop_scanner();self.browser.activate()
         def work(cancel,report):cancel.check();return self.browser.diagnostics()
@@ -82,7 +137,7 @@ class TransferMixin:
         if self.browser.mouse_state()[0]:self.transfer_timer.start(200);return
         self.stop_countdown()
         try:self.start_transfer(list(self.transfer_paths.values()))
-        except Exception as error:self.status(str(error),"error","transfer")
+        except Exception as error:self.stop_transfer_scan();self.status(str(error),"error","transfer")
     def process_transfer_text(self,text,automatic=False):
         if not text or not self.project.root:return []
         if automatic and text==self.transfer_last_text:return []
@@ -169,12 +224,9 @@ class TransferMixin:
         report("Botón Enviar accionado correctamente")
         return {"confirmed":True,"message":"Acción de envío ejecutada correctamente"}
     def start_transfer(self,paths=None):
-        self.ensure_idle();resume_scanner=self.transferring_scan;paths=self.selected_transfer_paths(paths)
+        self.ensure_idle();paths=self.selected_transfer_paths(paths)
         if not normalize_chat_url(self.configuration.get("chat_url")):raise RuntimeError("Configura la URL de ChatGPT")
-        self.require_browser();self.browser.activate()
-        language=self.language
-        if resume_scanner:self.stop_scanner()
-        self.status("Preparando transferencia","busy","transfer");self.interface.close_panel(False)
+        self.require_browser();self.stop_scanner();language=self.language;self.status("Preparando transferencia","busy","transfer");self.interface.close_panel(False);self.browser.activate()
         def work(cancel,report):
             prepared=language.prepare(paths,cancel,report);cancel.check();result=language.deliver(prepared,cancel,report);cancel.check()
             if not isinstance(result,dict) or result.get("files")!=len(paths):raise RuntimeError("No se confirmó la transferencia de todos los archivos")
@@ -188,17 +240,8 @@ class TransferMixin:
             else:
                 self.interface.show_panel("transfer",False);self.status(submission["message"],"warning","transfer")
         def failed(message):
-            self.interface.show_panel("transfer",False)
-            if resume_scanner:
-                try:self.restore_transfer_scanner()
-                except Exception as error:self.logger.exception("No se pudo recuperar TRANSFER");self.status(f"{message} · Error recuperando TRANSFER: {error}","error","transfer");return
-            self.status(message,"error","transfer")
-        try:self.run("transfer","transfer",work,completed,failed)
-        except Exception:
-            if resume_scanner:
-                try:self.restore_transfer_scanner()
-                except Exception:self.logger.exception("Error recuperando TRANSFER tras fallo de inicialización")
-            raise
+            self.interface.show_panel("transfer",False);self.status(message,"error","transfer")
+        self.run("transfer","transfer",work,completed,failed)
     def clear_transfer_after_success(self):self.transfer_paths.clear();self.interface.set_transfer_files([]);self.stop_countdown()
     def copy_transfer(self,paths=None):
         self.ensure_idle();paths=self.selected_transfer_paths(paths);self.stop_scanner();language=self.language

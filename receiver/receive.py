@@ -1,4 +1,3 @@
-
 import re
 from pathlib import Path
 from infrastructure import FileBlock,normalize_text,atomic_write
@@ -53,9 +52,10 @@ class ReceiveMixin:
         if not strict and not quoted and any(character.isspace() for character in value):return None
         return value
     def receiver_language(self,name):
-        extension=Path(name).suffix.casefold()
-        if extension not in self.RECEIVER_EXTENSIONS:raise ValueError(f"Extensión no admitida: {extension or 'sin extensión'}. Solo .cpp, .hpp y .py")
-        return self.languages["Python" if extension==".py" else "C++"]
+        filename=Path(name).name.casefold();extension=Path(name).suffix.casefold()
+        if extension==".py":return self.languages["Python"]
+        if extension in (".cpp",".hpp") or filename=="cmakelists.txt":return self.languages["C++"]
+        raise ValueError(f"Extensión no admitida: {extension or 'sin extensión'}. Se permiten .cpp, .hpp, .py y CMakeLists.txt")
     def identify_receive_file(self,text):
         value=self.filename_candidate(text,True);self.receiver_language(value);name=self.infrastructure.path_selection.resolve(self.project,value);language=self.receiver_language(name);path=self.project.resolve(name)
         if path.exists() and not path.is_file():raise ValueError(f"La ruta corresponde a un directorio: {name}")
