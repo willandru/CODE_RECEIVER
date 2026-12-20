@@ -1,6 +1,6 @@
-
 import time
 from infrastructure import normalize_chat_url
+from infra.brave_launcher import ensure_brave
 class TransferMixin:
     QUICK_MESSAGES={"Hola","Buenos días","Buenas tardes","Buenas noches","¿Cómo estás?","Muchas gracias","Continuemos.","Tengo una pregunta."}
     def authorize_browser(self,payload=None):
@@ -19,21 +19,22 @@ class TransferMixin:
         if message not in self.QUICK_MESSAGES:raise ValueError("Mensaje rápido no válido")
         target=normalize_chat_url(self.configuration.get("chat_url"))
         if not target:raise RuntimeError("Configura la URL de ChatGPT en Configuración")
-        self.require_browser()
         self.stop_scanner()
         browser=self.browser
         def work(cancel,report):
-            report("Localizando conversación de ChatGPT")
+            ensure_brave(browser,target,cancel,report)
+            report("Localizando conversación configurada")
             browser.focus_composer(cancel,report,url=target)
             cancel.check()
-            report("Verificando que el editor esté vacío")
+            report("Comprobando que el editor esté vacío")
             inserted=browser.paste_text([message],cancel,report,interval=browser.EDITOR_KEY_DELAY)
             cancel.check()
             if inserted!=len(message):raise RuntimeError("No se confirmó la longitud del mensaje insertado")
-            report("Verificando y enviando mensaje")
+            report("Verificando conversación y localizando Enviar")
             submission=self.submit_transfer(cancel,report)
             return {"message":message,"submission":submission}
         def completed(value):
+            self.interface.set_authorized(self.browser.authorized())
             submission=value["submission"]
             if submission.get("confirmed"):
                 self.status(f"Mensaje enviado: {value['message']}","success")
@@ -145,7 +146,7 @@ class TransferMixin:
         if not self.browser.conversation_matches(current,target):current=self.browser.confirmed_url(cancel)
         if not self.browser.conversation_matches(current,target):raise RuntimeError("La conversación activa no corresponde a la URL configurada")
     def submit_transfer(self,cancel,report):
-        cancel.check();self.confirm_transfer_conversation(cancel);report("Código completo · Localizando botón Enviar");deadline=time.monotonic()+8;button=None
+        cancel.check();self.confirm_transfer_conversation(cancel);report("Mensaje completo · Localizando botón Enviar");deadline=time.monotonic()+8;button=None
         while time.monotonic()<deadline:
             cancel.check();self.browser.wait_foreground(cancel,2);candidates,stop=self.transfer_buttons(cancel)
             if not stop and candidates and (len(candidates)==1 or candidates[0][0]>candidates[1][0]):

@@ -1,4 +1,6 @@
+
 import time,threading
+from pathlib import Path
 from .common import normalize_text,normalize_chat_url
 from .tasks import Cancellation
 class Browser:
@@ -35,29 +37,72 @@ class Browser:
     def authorized(self):return bool(self.handle and self.gui.IsWindow(self.handle) and self.is_brave(self.handle))
     def foreground(self):return self.authorized() and self.gui.GetForegroundWindow()==self.handle
     def activate(self):
-        if not self.authorized():raise RuntimeError("Autoriza Brave primero")
+        if not self.authorized():
+            if self.handle and not self.gui.IsWindow(self.handle):self.handle=None
+            raise RuntimeError("La ventana autorizada de Brave ya no está disponible. Autoriza nuevamente una ventana.")
         if self.foreground():return True
+        target=self.handle
+        current_thread=self.api.GetCurrentThreadId()
+        target_thread,target_pid=self.process.GetWindowThreadProcessId(target)
+        foreground=self.gui.GetForegroundWindow()
+        foreground_thread=0
+        if foreground and self.gui.IsWindow(foreground):
+            foreground_thread=self.process.GetWindowThreadProcessId(foreground)[0]
+        attached=[]
         try:
-            if self.gui.IsIconic(self.handle):self.gui.ShowWindow(self.handle,self.constants.SW_RESTORE)
-            elif self.gui.IsZoomed(self.handle):self.gui.ShowWindow(self.handle,self.constants.SW_SHOWMAXIMIZED)
-            else:self.gui.ShowWindow(self.handle,self.constants.SW_SHOWNORMAL)
-            self.gui.SetForegroundWindow(self.handle)
-        except Exception:pass
+            if self.gui.IsIconic(target):self.gui.ShowWindow(target,self.constants.SW_RESTORE)
+            else:self.gui.ShowWindow(target,self.constants.SW_SHOW)
+            if hasattr(self.gui,"AllowSetForegroundWindow"):
+                try:self.gui.AllowSetForegroundWindow(target_pid)
+                except Exception:pass
+            for thread_id in {target_thread,foreground_thread}:
+                if thread_id and thread_id!=current_thread:
+                    try:
+                        if self.gui.AttachThreadInput(current_thread,thread_id,True):attached.append(thread_id)
+                    except Exception:pass
+            try:self.api.keybd_event(18,0,0,0)
+            except Exception:pass
+            try:
+                self.gui.BringWindowToTop(target)
+                self.gui.SetActiveWindow(target)
+                self.gui.SetForegroundWindow(target)
+            except Exception:pass
+            finally:
+                try:self.api.keybd_event(18,0,self.constants.KEYEVENTF_KEYUP,0)
+                except Exception:pass
+        finally:
+            for thread_id in reversed(attached):
+                try:self.gui.AttachThreadInput(current_thread,thread_id,False)
+                except Exception:pass
+        if self.foreground():return True
+        for _ in range(5):
+            time.sleep(.10)
+            if self.foreground():return True
+            try:
+                if self.gui.IsIconic(target):self.gui.ShowWindow(target,self.constants.SW_RESTORE)
+                self.gui.BringWindowToTop(target);self.gui.SetForegroundWindow(target)
+            except Exception:pass
         return self.foreground()
     def wait_foreground(self,cancel,timeout=5):
-        deadline=time.monotonic()+timeout
+        deadline=time.monotonic()+timeout;attempted=False;last_attempt=0
         while time.monotonic()<deadline:
             cancel.check()
             if not self.authorized():raise RuntimeError("Autorización de Brave inexistente o expirada")
             if self.foreground():return True
+            if not attempted or time.monotonic()-last_attempt>.65:
+                attempted=True;last_attempt=time.monotonic()
+                try:self.activate()
+                except Exception:pass
             if cancel.wait(.035):cancel.check()
-        raise RuntimeError("Windows no permitió recuperar el foco de Brave")
+        raise RuntimeError("No se pudo recuperar el foco de Brave. Comprueba que la ventana autorizada siga abierta.")
     def navigation_wait(self,cancel,seconds=.15,timeout=2):
         if cancel.wait(seconds):cancel.check()
         self.wait_foreground(cancel,timeout)
     def guard(self,cancel):
         cancel.check()
         if not self.authorized():raise RuntimeError("Autorización de Brave inexistente o expirada")
+        if not self.foreground():
+            if not self.activate():raise RuntimeError("Brave perdió el foco")
         if not self.foreground():raise RuntimeError("Brave perdió el foco")
     def clear_composer(self):
         self.local.composer=None;self.local.composer_handle=None;self.local.conversation=None
@@ -323,7 +368,7 @@ class Browser:
         if expected.startswith(actual):return "Inserción incompleta o contenido truncado"
         if previous and actual.startswith(previous):return "Contenido anterior conservado; bloque nuevo alterado"
         if previous and actual.endswith(part):return "Bloque nuevo presente; contenido anterior perdido o alterado"
-        if len(actual)<len(expected):return "Pérdida de contenido o lectura parcial; revisar adjuntos"
+        if len(actual)<len(expected):return "Pérdida de contenido o lectura parcial"
         if len(actual)>len(expected):return "Contenido adicional o duplicado"
         return "Contenido modificado durante la inserción"
     def insertion_error(self,index,total,previous,part,actual):
