@@ -1,0 +1,54 @@
+class ProjectMixin:
+    def new_project(self,payload=None):
+        if self.defer_scan(lambda:self.new_project(payload)):return
+        self.ensure_idle();self.stop_scanner();self.interface.show_panel("project",False);self.interface.project.configure({"root":"","base":"."})
+    def edit_project(self,payload=None):
+        if self.defer_scan(lambda:self.edit_project(payload)):return
+        self.ensure_idle();self.stop_scanner();self.interface.show_panel("project",False);self.interface.project.configure(self.configuration.snapshot())
+    def restore_project(self):
+        root=self.configuration.get("root")
+        if root:self.load_project({"root":root,"base":self.configuration.get("base",".")})
+    def select_project(self,identifier):
+        if identifier==self.configuration.get("active_project") and self.project.root:return
+        if self.defer_scan(lambda:self.select_project(identifier)):return
+        self.ensure_idle();record=self.configuration.get_project(identifier);self.load_project({"root":record["root"],"base":record.get("base",".")})
+    def load_project(self,payload):
+        if self.defer_scan(lambda:self.load_project(payload)):return
+        self.ensure_idle();root=str(payload.get("root","")).strip();base=str(payload.get("base",".")).strip() or "."
+        if not root:raise ValueError("Selecciona el directorio del proyecto")
+        self.stop_scanner();self.clear_received();self.clear_transfer(True);self.last_transfer=None;self.last_build=None;self.deferred_version=None;self.status("Cargando proyecto","busy","project")
+        def work(cancel,report):
+            cancel.check();self.project.load(root,base,cancel,report,True);return self.project_result()
+        self.run("project","project",work,self.project_loaded,self.project_error)
+    def project_result(self):
+        root,base=self.project.require();return {"root":str(root),"base":str(base),"name":root.name,"configuration":self.configuration.snapshot()}
+    def project_loaded(self,result):
+        self.interface.apply_configuration(result["configuration"]);self.interface.set_versions([],{},None);self.interface.set_transfer_files([]);self.interface.build.set_output("");self.interface.build.copy_button.setEnabled(False);self.update_build_command();self.status(f"Proyecto cargado: {result['name']}","success","project");self.interface.close_panel();self.logger.info("Proyecto activo sin carga de historial: %s",result["root"])
+    def project_error(self,message):
+        self.interface.apply_configuration(self.configuration.snapshot());self.interface.show_panel("project",False);self.status(message,"error","project")
+    def panel_open(self,name):
+        if name=="project":self.interface.project.configure(self.configuration.snapshot())
+        elif name=="settings":self.interface.settings.configure(self.configuration.snapshot())
+        elif name=="transfer":self.refresh_transfer()
+        elif name=="receiver":self.refresh_received()
+        elif name=="build":
+            self.update_build_command()
+            if not self.project.root:self.status("Selecciona un proyecto","warning","build")
+            elif "build" in self.jobs:self.status("BUILD en ejecución","busy","build")
+            elif not self.busy():self.start_build()
+            elif "scan" in self.jobs:self.defer_scan(self.resume_build_if_visible)
+            else:self.status("Hay una operación activa","warning","build")
+        elif name=="versions":
+            if not self.project.root:self.status("Selecciona un proyecto","warning","versions")
+            elif not self.busy():
+                self.deferred_version=None;self.refresh_versions()
+            elif "scan" in self.jobs:self.defer_scan(self.resume_versions_if_visible)
+            else:self.status("Hay una operación activa","warning","versions")
+    def resume_versions_if_visible(self):
+        if self.interface.active_panel=="versions" and self.project.root and not self.busy():self.refresh_versions()
+    def resume_build_if_visible(self):
+        if self.interface.active_panel=="build" and self.project.root and not self.busy():self.start_build()
+    def panel_close(self,name):
+        if name=="versions":self.deferred_version=None
+    def save_settings(self,payload):
+        self.ensure_idle();self.ensure_project();self.configuration.update(**payload);self.interface.apply_configuration(self.configuration.snapshot());self.update_build_command();self.status("Configuración guardada","success","settings")
