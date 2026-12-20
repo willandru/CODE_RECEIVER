@@ -2,6 +2,7 @@
 import time
 from infrastructure import normalize_chat_url
 class TransferMixin:
+    QUICK_MESSAGES={"Hola","Buenos días","Buenas tardes","Buenas noches","¿Cómo estás?","Muchas gracias","Continuemos.","Tengo una pregunta."}
     def authorize_browser(self,payload=None):
         self.ensure_idle();handle=self.interface.choose_browser(self.browser.windows())
         if handle is None:return False
@@ -12,6 +13,33 @@ class TransferMixin:
     def require_browser(self):
         if not self.browser.authorized():self.authorize_browser()
         if not self.browser.authorized():raise RuntimeError("Debes autorizar una ventana de Brave")
+    def send_quick_message(self,message):
+        self.ensure_idle()
+        message=str(message or "").strip()
+        if message not in self.QUICK_MESSAGES:raise ValueError("Mensaje rápido no válido")
+        target=normalize_chat_url(self.configuration.get("chat_url"))
+        if not target:raise RuntimeError("Configura la URL de ChatGPT en Configuración")
+        self.require_browser()
+        self.stop_scanner()
+        browser=self.browser
+        def work(cancel,report):
+            report("Localizando conversación de ChatGPT")
+            browser.focus_composer(cancel,report,url=target)
+            cancel.check()
+            report("Verificando que el editor esté vacío")
+            inserted=browser.paste_text([message],cancel,report,interval=browser.EDITOR_KEY_DELAY)
+            cancel.check()
+            if inserted!=len(message):raise RuntimeError("No se confirmó la longitud del mensaje insertado")
+            report("Verificando y enviando mensaje")
+            submission=self.submit_transfer(cancel,report)
+            return {"message":message,"submission":submission}
+        def completed(value):
+            submission=value["submission"]
+            if submission.get("confirmed"):
+                self.status(f"Mensaje enviado: {value['message']}","success")
+            else:
+                self.status(submission.get("message","No se pudo confirmar el envío del mensaje"),"warning")
+        self.run("quick_message",None,work,completed)
     def browser_diagnostics(self,payload=None):
         self.ensure_idle();self.require_browser();self.stop_scanner();self.browser.activate()
         def work(cancel,report):cancel.check();return self.browser.diagnostics()

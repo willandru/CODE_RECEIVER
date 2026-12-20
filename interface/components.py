@@ -139,8 +139,15 @@ class ProjectSelector(QPushButton):
 class Toolbar(FloatingWindow):
     request=Signal(str,object)
     panel_requested=Signal(str)
+    QUICK_MESSAGES=("Hola","Buenos días","Buenas tardes","Buenas noches","¿Cómo estás?","Muchas gracias","Continuemos.","Tengo una pregunta.")
     def __init__(self):
         super().__init__("FloatingBar",Theme.WIDTH,40);self.buttons={};self.active_panel=None;self.transfer_active=False;self.receiver_active=False;self.project=ProjectSelector();self.project.request.connect(self.request.emit);layout=QHBoxLayout(self);layout.setContentsMargins(5,3,5,3);layout.setSpacing(2);layout.addWidget(self.project);separator=QFrame();separator.setFixedSize(1,20);separator.setStyleSheet(f"background:{Theme.BORDER};border:none;");layout.addWidget(separator)
+        self.quick_menu=QMenu(self)
+        for message in self.QUICK_MESSAGES:
+            action=self.quick_menu.addAction(message)
+            action.triggered.connect(lambda checked=False,value=message:self.request.emit("quick_message",value))
+        Widgets.fit_menu(self.quick_menu)
+        self.quick_button=Widgets.button("☁",tooltip="Mensajes rápidos para ChatGPT");self.quick_button.setFixedSize(29,28);self.quick_button.setMenu(self.quick_menu);self.quick_button.setStyleSheet("QPushButton{font-size:17px;padding:2px;}QPushButton::menu-indicator{image:none;width:0px;}");layout.addWidget(self.quick_button)
         for name,label,tooltip in [("transfer","↑ Transfer","Activar o detener transferencia"),("receiver","↓ Receive","Activar o detener recepción"),("build","BUILD","Clic izquierdo: compilar · Clic derecho: abrir resultados"),("versions","◷","Versiones"),("settings","⚙","Configuración")]:
             if name in ("transfer","receiver"):
                 button=ModeButton(label);button.setToolTip(tooltip);button.leftClicked.connect(lambda key=name:self.request.emit("transfer_toggle" if key=="transfer" else "receive_toggle",not (self.transfer_active if key=="transfer" else self.receiver_active)));button.rightClicked.connect(lambda key=name:self.panel_requested.emit(key))
@@ -162,7 +169,7 @@ class Toolbar(FloatingWindow):
             if key not in ("transfer","receiver"):button.setChecked(key==name)
     def configure(self,configuration):self.project.configure(configuration)
     def set_status(self,message,level="success"):self.project.set_status(message,level)
-    def set_locked(self,locked):self.project.setEnabled(not locked)
+    def set_locked(self,locked):self.project.setEnabled(not locked);self.quick_button.setEnabled(not locked)
     def set_receiver_active_legacy(self,active):self.set_receiver_active(active)
 class FloatingPanel(FloatingWindow):
     request=Signal(str,object)
