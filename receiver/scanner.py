@@ -1,4 +1,3 @@
-
 from infrastructure import normalize_text
 class ScannerMixin:
     def monitor_browser(self):
@@ -7,9 +6,8 @@ class ScannerMixin:
         if not authorized and self.browser_was_authorized and self.receiving:self.status("Brave no disponible; portapapeles activo","warning","receiver")
         if not authorized and self.transferring_scan:self.stop_countdown()
         self.browser_was_authorized=authorized
-        if self.busy() or self.auto_project_switching:return
-        url=self.active_brave_conversation()
-        if not url:return
+        url=self.poll_brave_conversation()
+        if not url or self.busy() or self.auto_project_switching:return
         identifier=self.configuration.find_project_by_chat_url(url)
         if identifier and identifier!=self.configuration.get("active_project"):
             try:self.auto_select_project(identifier)

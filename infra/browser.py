@@ -36,6 +36,17 @@ class Browser:
         self.clear_composer()
     def authorized(self):return bool(self.handle and self.gui.IsWindow(self.handle) and self.is_brave(self.handle))
     def foreground(self):return self.authorized() and self.gui.GetForegroundWindow()==self.handle
+    def restore_window(self,target):
+        if not self.gui.IsIconic(target):return False
+        try:
+            placement=self.gui.GetWindowPlacement(target)
+            show_command=placement[1]
+        except Exception:show_command=None
+        if show_command==self.constants.SW_SHOWMAXIMIZED:
+            self.gui.ShowWindow(target,self.constants.SW_SHOWMAXIMIZED)
+        else:
+            self.gui.ShowWindow(target,self.constants.SW_RESTORE)
+        return True
     def activate(self):
         if not self.authorized():
             if self.handle and not self.gui.IsWindow(self.handle):self.handle=None
@@ -50,8 +61,7 @@ class Browser:
             foreground_thread=self.process.GetWindowThreadProcessId(foreground)[0]
         attached=[]
         try:
-            if self.gui.IsIconic(target):self.gui.ShowWindow(target,self.constants.SW_RESTORE)
-            else:self.gui.ShowWindow(target,self.constants.SW_SHOW)
+            self.restore_window(target)
             if hasattr(self.gui,"AllowSetForegroundWindow"):
                 try:self.gui.AllowSetForegroundWindow(target_pid)
                 except Exception:pass
@@ -79,8 +89,9 @@ class Browser:
             time.sleep(.10)
             if self.foreground():return True
             try:
-                if self.gui.IsIconic(target):self.gui.ShowWindow(target,self.constants.SW_RESTORE)
-                self.gui.BringWindowToTop(target);self.gui.SetForegroundWindow(target)
+                self.restore_window(target)
+                self.gui.BringWindowToTop(target)
+                self.gui.SetForegroundWindow(target)
             except Exception:pass
         return self.foreground()
     def wait_foreground(self,cancel,timeout=5):

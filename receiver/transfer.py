@@ -1,3 +1,4 @@
+
 import time
 from infrastructure import normalize_chat_url
 from infra.brave_launcher import ensure_brave
@@ -13,6 +14,9 @@ class TransferMixin:
     def require_browser(self):
         if not self.browser.authorized():self.authorize_browser()
         if not self.browser.authorized():raise RuntimeError("Debes autorizar una ventana de Brave")
+    def restore_transfer_scanner(self):
+        if self.closing or not self.project.root or self.transferring_scan:return
+        self.start_scanner("transfer");self.scanner.synchronize()
     def send_quick_message(self,message):
         self.ensure_idle()
         message=str(message or "").strip()
@@ -36,10 +40,8 @@ class TransferMixin:
         def completed(value):
             self.interface.set_authorized(self.browser.authorized())
             submission=value["submission"]
-            if submission.get("confirmed"):
-                self.status(f"Mensaje enviado: {value['message']}","success")
-            else:
-                self.status(submission.get("message","No se pudo confirmar el envío del mensaje"),"warning")
+            if submission.get("confirmed"):self.status(f"Mensaje enviado: {value['message']}","success")
+            else:self.status(submission.get("message","No se pudo confirmar el envío del mensaje"),"warning")
         self.run("quick_message",None,work,completed)
     def browser_diagnostics(self,payload=None):
         self.ensure_idle();self.require_browser();self.stop_scanner();self.browser.activate()
@@ -80,7 +82,7 @@ class TransferMixin:
         if self.browser.mouse_state()[0]:self.transfer_timer.start(200);return
         self.stop_countdown()
         try:self.start_transfer(list(self.transfer_paths.values()))
-        except Exception as error:self.stop_transfer_scan();self.status(str(error),"error","transfer")
+        except Exception as error:self.status(str(error),"error","transfer")
     def process_transfer_text(self,text,automatic=False):
         if not text or not self.project.root:return []
         if automatic and text==self.transfer_last_text:return []
@@ -167,9 +169,12 @@ class TransferMixin:
         report("Botón Enviar accionado correctamente")
         return {"confirmed":True,"message":"Acción de envío ejecutada correctamente"}
     def start_transfer(self,paths=None):
-        self.ensure_idle();paths=self.selected_transfer_paths(paths)
+        self.ensure_idle();resume_scanner=self.transferring_scan;paths=self.selected_transfer_paths(paths)
         if not normalize_chat_url(self.configuration.get("chat_url")):raise RuntimeError("Configura la URL de ChatGPT")
-        self.require_browser();self.stop_scanner();language=self.language;self.status("Preparando transferencia","busy","transfer");self.interface.close_panel(False);self.browser.activate()
+        self.require_browser();self.browser.activate()
+        language=self.language
+        if resume_scanner:self.stop_scanner()
+        self.status("Preparando transferencia","busy","transfer");self.interface.close_panel(False)
         def work(cancel,report):
             prepared=language.prepare(paths,cancel,report);cancel.check();result=language.deliver(prepared,cancel,report);cancel.check()
             if not isinstance(result,dict) or result.get("files")!=len(paths):raise RuntimeError("No se confirmó la transferencia de todos los archivos")
@@ -183,8 +188,17 @@ class TransferMixin:
             else:
                 self.interface.show_panel("transfer",False);self.status(submission["message"],"warning","transfer")
         def failed(message):
-            self.interface.show_panel("transfer",False);self.status(message,"error","transfer")
-        self.run("transfer","transfer",work,completed,failed)
+            self.interface.show_panel("transfer",False)
+            if resume_scanner:
+                try:self.restore_transfer_scanner()
+                except Exception as error:self.logger.exception("No se pudo recuperar TRANSFER");self.status(f"{message} · Error recuperando TRANSFER: {error}","error","transfer");return
+            self.status(message,"error","transfer")
+        try:self.run("transfer","transfer",work,completed,failed)
+        except Exception:
+            if resume_scanner:
+                try:self.restore_transfer_scanner()
+                except Exception:self.logger.exception("Error recuperando TRANSFER tras fallo de inicialización")
+            raise
     def clear_transfer_after_success(self):self.transfer_paths.clear();self.interface.set_transfer_files([]);self.stop_countdown()
     def copy_transfer(self,paths=None):
         self.ensure_idle();paths=self.selected_transfer_paths(paths);self.stop_scanner();language=self.language
