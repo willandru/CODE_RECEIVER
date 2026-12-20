@@ -6,9 +6,9 @@ from interface.components import Theme,Widgets,FloatingPanel
 class Timeline(QWidget):
     selected=Signal(str)
     def __init__(self):
-        super().__init__();self.versions=[];self.index=-1;self.offset=0;self.capacity=15;self.base=None;self.setFixedHeight(36);self.setMouseTracking(True);self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-    def set_versions(self,versions,selected=None,base=None):
-        self.base=base;self.versions=list(versions)+[{"id":"WORKING","created":"","description":f"Estado de trabajo · Basado en {base}" if base else "Estado de trabajo · Sin PUSH inicial"}];self.index=next((index for index,version in enumerate(self.versions) if version["id"]==selected),len(self.versions)-1);self.ensure_visible();self.update()
+        super().__init__();self.versions=[];self.index=-1;self.offset=0;self.capacity=15;self.setFixedHeight(36);self.setMouseTracking(True);self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    def set_versions(self,versions,selected=None):
+        self.versions=list(versions);self.index=next((index for index,version in enumerate(self.versions) if version["id"]==selected),len(self.versions)-1);self.ensure_visible();self.update()
     def identifier(self):return self.versions[self.index]["id"] if 0<=self.index<len(self.versions) else None
     def ensure_visible(self):
         if self.index<self.offset:self.offset=max(0,self.index)
@@ -32,11 +32,9 @@ class Timeline(QWidget):
         if len(positions)>1:
             painter.setPen(QPen(QColor("#515966"),1));painter.drawLine(QPointF(positions[0][1],y),QPointF(positions[-1][1],y))
         for index,x in positions:
-            working=self.versions[index]["id"]=="WORKING";selected=index==self.index;active=index==len(self.versions)-1;color=Theme.BLUE if selected else Theme.GREEN if active else "#687383";painter.setPen(Qt.PenStyle.NoPen)
+            active=index==len(self.versions)-1;selected=index==self.index;color=Theme.BLUE if selected else Theme.GREEN if active else "#687383";painter.setPen(Qt.PenStyle.NoPen)
             if selected:painter.setBrush(QColor("#3d5069"));painter.drawEllipse(QPointF(x,y),7,7)
-            if working:
-                painter.setPen(QPen(QColor(Theme.GREEN),1.5));painter.setBrush(Qt.BrushStyle.NoBrush);painter.drawEllipse(QPointF(x,y),5,5);painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(color));painter.drawEllipse(QPointF(x,y),3,3)
+            painter.setBrush(QColor(color));painter.drawEllipse(QPointF(x,y),4,4)
         painter.setPen(QColor(Theme.MUTED))
         if self.offset>0:painter.drawText(1,20,"‹")
         if self.offset+self.capacity<len(self.versions):painter.drawText(self.width()-8,20,"›")
@@ -49,7 +47,7 @@ class Timeline(QWidget):
     def mouseMoveEvent(self,event):
         index=self.nearest(event.position().x())
         if index is not None:
-            version=self.versions[index];description=version.get("description","");QToolTip.showText(event.globalPosition().toPoint(),f"{version['id']} · {version.get('created','')[:19]}\n{description}",self)
+            version=self.versions[index];QToolTip.showText(event.globalPosition().toPoint(),f"{version['id']} · {version.get('created','')[:19]}\n{version.get('description','')}",self)
     def wheelEvent(self,event):
         delta=event.angleDelta().y() or event.angleDelta().x()
         if delta:self.select(self.index+(-1 if delta>0 else 1));event.accept()
@@ -118,7 +116,7 @@ class VersionTree(QTreeWidget):
         elif action:self.request.emit(action,data)
 class VersionsPanel(FloatingPanel):
     def __init__(self):
-        super().__init__("Versiones",500);self.versions=[];self.selected="WORKING";self.base_identifier=None;self.search=Widgets.field("Buscar archivo o carpeta…");self.search.hide();self.search.textChanged.connect(lambda query:self.tree.filter(query));self.push_button=Widgets.button("PUSH",lambda:self.emit("version_create",None),"Crear una nueva versión del proyecto",True);self.push_button.setFixedWidth(48);self.search_button=Widgets.button("⌕",self.toggle_search);self.menu_button=Widgets.button("⋯",self.menu);self.search_button.setFixedWidth(26);self.menu_button.setFixedWidth(26);self.header.insertWidget(1,self.push_button);self.header.insertWidget(2,self.search_button);self.header.insertWidget(3,self.menu_button);self.date=Widgets.label("",True);self.version_label=Widgets.label("",True);self.description=Widgets.label("",True,True);self.description.setWordWrap(True);self.timeline=Timeline();self.timeline.selected.connect(self.select);self.tree=VersionTree();self.tree.request.connect(self.request.emit);self.counter=Widgets.label("0 archivos",True);self.current_button=Widgets.button("↦ WORKING",self.go_current);self.layout.addLayout(Widgets.horizontal(self.date,None,self.version_label));self.layout.addWidget(self.timeline);self.layout.addWidget(self.description);self.layout.addWidget(self.search);self.layout.addWidget(Widgets.line());self.layout.addWidget(self.tree,1);self.layout.addWidget(Widgets.line());self.layout.addLayout(Widgets.horizontal(self.counter,None,self.current_button));self.add_status()
+        super().__init__("Versiones",500);self.versions=[];self.selected=None;self.search=Widgets.field("Buscar archivo o carpeta…");self.search.hide();self.search.textChanged.connect(lambda query:self.tree.filter(query));self.push_button=Widgets.button("PUSH",lambda:self.emit("version_create",None), "Crear una nueva versión del proyecto",True);self.push_button.setFixedWidth(48);self.search_button=Widgets.button("⌕",self.toggle_search);self.menu_button=Widgets.button("⋯",self.menu);self.search_button.setFixedWidth(26);self.menu_button.setFixedWidth(26);self.header.insertWidget(1,self.push_button);self.header.insertWidget(2,self.search_button);self.header.insertWidget(3,self.menu_button);self.date=Widgets.label("",True);self.version_label=Widgets.label("",True);self.description=Widgets.label("",True,True);self.description.setWordWrap(True);self.timeline=Timeline();self.timeline.selected.connect(self.select);self.tree=VersionTree();self.tree.request.connect(self.request.emit);self.counter=Widgets.label("0 archivos",True);self.current_button=Widgets.button("↦ Actual",self.go_current);self.layout.addLayout(Widgets.horizontal(self.date,None,self.version_label));self.layout.addWidget(self.timeline);self.layout.addWidget(self.description);self.layout.addWidget(self.search);self.layout.addWidget(Widgets.line());self.layout.addWidget(self.tree,1);self.layout.addWidget(Widgets.line());self.layout.addLayout(Widgets.horizontal(self.counter,None,self.current_button));self.add_status()
     def toggle_search(self):
         visible=not self.search.isVisible();self.search.setVisible(visible)
         if visible:self.search.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -126,34 +124,29 @@ class VersionsPanel(FloatingPanel):
     def set_project(self,name):self.title.setText(name or "Versiones");self.title.setToolTip(name or "Versiones")
     def set_history(self,versions,selected=None):
         self.versions=list(versions)
-        if selected not in {version["id"] for version in self.versions} and selected!="WORKING":selected="WORKING"
-        self.selected=selected or "WORKING";self.timeline.set_versions(self.versions,self.selected,self.base_identifier);self.update_header();return self.selected
-    def set_working_base(self,identifier):
-        self.base_identifier=identifier;self.selected="WORKING";self.timeline.set_versions(self.versions,"WORKING",identifier);self.update_header()
+        if selected not in {version["id"] for version in self.versions}:selected=self.versions[-1]["id"] if self.versions else None
+        self.selected=selected;self.timeline.set_versions(self.versions,selected);self.update_header();return selected
     def update_header(self):
-        if self.selected=="WORKING":
-            self.date.setText("Estado editable");self.version_label.setText("WORKING");self.version_label.setStyleSheet(f"color:{Theme.GREEN};font-size:10px;");self.description.setText(f"Nodo virtual · Basado en {self.base_identifier}" if self.base_identifier else "Nodo virtual · Sin PUSH inicial");return
         version=next((version for version in self.versions if version["id"]==self.selected),None)
         if not version:self.date.clear();self.version_label.clear();self.description.clear();return
-        current=self.selected==self.versions[-1]["id"] if self.versions else False;self.date.setText(version.get("created","").replace("T"," · ")[:18]);self.version_label.setText(version["id"]+(" · Actual" if current else ""));self.version_label.setStyleSheet(f"color:{Theme.GREEN if current else Theme.BLUE};font-size:10px;");build=version.get("build");description=version.get("description","")
+        current=self.selected==self.versions[-1]["id"];self.date.setText(version.get("created","").replace("T"," · ")[:18]);self.version_label.setText(version["id"]+(" · Actual" if current else ""));self.version_label.setStyleSheet(f"color:{Theme.GREEN if current else Theme.BLUE};font-size:10px;");build=version.get("build");description=version.get("description","")
         if build is not None:description+=(" · BUILD ✓" if build.get("success") else " · BUILD ×")
         self.description.setText(description)
-    def select(self,identifier,notify=True):
-        self.selected=identifier;self.timeline.select_id(identifier,False);self.update_header()
-        if notify:self.emit("version_select",identifier)
+    def select(self,identifier):self.selected=identifier;self.update_header();self.emit("version_select",identifier)
     def set_tree(self,identifier,entries):
         if identifier!=self.selected:return
         self.tree.populate(identifier,entries)
         if self.search.text():self.tree.filter(self.search.text())
         files=sum(entry.get("kind")=="file" and not entry.get("deleted") for entry in entries.values());folders=sum(entry.get("kind")=="dir" and not entry.get("deleted") for entry in entries.values());self.counter.setText(f"{folders} carpetas · {files} archivos")
-    def go_current(self):self.select("WORKING")
+    def go_current(self):
+        if self.versions:self.timeline.select_id(self.versions[-1]["id"])
     def menu(self):
         menu=QMenu(self);actions={}
-        for text,action in [("Actualizar","versions_refresh"),("Almacenamiento","versions_storage")]:actions[menu.addAction(text)]=action
+        for text,action in [("Actualizar","versions_refresh"),("Nueva versión","version_create"),("Restaurar versión","version_restore"),("Almacenamiento","versions_storage")]:actions[menu.addAction(text)]=action
         menu.addSeparator();expand=menu.addAction("Expandir todo");collapse=menu.addAction("Contraer todo");Widgets.fit_menu(menu);selected=menu.exec(self.menu_button.mapToGlobal(self.menu_button.rect().bottomLeft()))
         if selected==expand:self.tree.expandAll()
         elif selected==collapse:self.tree.collapseAll()
-        elif selected in actions:self.emit(actions[selected],None)
+        elif selected in actions:self.emit(actions[selected],{"id":self.selected,"path":None})
     def set_busy(self,busy):
         self.menu_button.setEnabled(not busy);self.push_button.setEnabled(not busy)
 class TextDialog(QDialog):

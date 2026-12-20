@@ -29,74 +29,78 @@ class ContentStore:
             if path.is_file():files+=1;size+=path.stat().st_size
         return {"blobs":files,"bytes":size}
 class VersionStore:
-    FORMAT=2
+    VERSION_PATTERN=re.compile(r"^v(\d{6,})\.json$")
     def __init__(self,directory):
-        self.directory=Path(directory);self.directory.mkdir(parents=True,exist_ok=True);self.versions={};self.manifests={};self.load()
+        self.directory=Path(directory);self.directory.mkdir(parents=True,exist_ok=True);self.versions={};self.manifests={};self.invalid_manifests={};self.load()
     def path(self,identifier):
-        if not re.fullmatch(r"v\d{6,}",str(identifier)):raise ValueError(f"Identificador inválido: {identifier}")
+        if not isinstance(identifier,str) or not re.fullmatch(r"v\d{6,}",identifier):raise ValueError(f"Identificador inválido: {identifier}")
         return self.directory/f"{identifier}.json"
+    def sequence_from_path(self,path):
+        match=self.VERSION_PATTERN.fullmatch(path.name)
+        return int(match.group(1)) if match else 0
+    def validate(self,path,manifest):
+        if not isinstance(manifest,dict):raise ValueError("El contenido JSON no es un objeto")
+        identifier=manifest.get("id")
+        if not isinstance(identifier,str) or not re.fullmatch(r"v\d{6,}",identifier):raise ValueError("Identificador ausente o inválido")
+        if path.name!=identifier+".json":raise ValueError("El identificador no coincide con el nombre del archivo")
+        if not isinstance(manifest.get("entries"),dict):raise ValueError("El campo entries no existe o no es un diccionario")
+        sequence=manifest.get("sequence")
+        if not isinstance(sequence,int) or isinstance(sequence,bool) or sequence<1:
+            sequence=self.sequence_from_path(path)
+            if sequence<1:raise ValueError("Número de secuencia inválido")
+            manifest=dict(manifest);manifest["sequence"]=sequence
+        return manifest
     def load(self):
-        result={}
+        result={};invalid={}
         for path in sorted(self.directory.glob("v*.json")):
-            manifest=read_json(path,{})
-            identifier=manifest.get("id")
-            if not identifier or self.path(identifier)!=path:raise IOError(f"Manifiesto histórico inválido: {path.name}")
-            if not isinstance(manifest.get("entries"),dict) and (manifest.get("format")!=self.FORMAT or not isinstance(manifest.get("entries_delta"),dict) or not isinstance(manifest.get("deleted_entries"),list)):raise IOError(f"Manifiesto histórico inválido: {path.name}")
-            result[identifier]={key:value for key,value in manifest.items() if key not in {"entries","entries_delta","deleted_entries"}}
-        self.versions=result;self.manifests.clear()
-    def ordered(self):return sorted(self.versions.values(),key=lambda version:version["sequence"])
+            if not self.VERSION_PATTERN.fullmatch(path.name):continue
+            try:
+                manifest=read_json(path,None)
+                manifest=self.validate(path,manifest)
+                identifier=manifest["id"]
+                result[identifier]={key:value for key,value in manifest.items() if key!="entries"}
+            except (ValueError,TypeError,UnicodeError,AttributeError) as error:
+                invalid[path.name]=str(error)
+                continue
+        self.versions=result;self.invalid_manifests=invalid;self.manifests.clear()
+        return {"loaded":len(result),"invalid":dict(invalid)}
+    def ordered(self):return sorted(self.versions.values(),key=lambda version:(version["sequence"],version["id"]))
     def latest(self):
         versions=self.ordered()
         return self.get(versions[-1]["id"]) if versions else None
     def next_sequence(self):
-        versions=self.ordered()
-        return versions[-1]["sequence"]+1 if versions else 1
-    def _remember(self,identifier,manifest):
-        if identifier not in self.manifests and len(self.manifests)>=3:self.manifests.pop(next(iter(self.manifests)))
-        self.manifests[identifier]=manifest
-    def _reconstruct(self,identifier,visiting):
-        if identifier in visiting:raise IOError(f"Ciclo detectado en el historial: {identifier}")
-        cached=self.manifests.get(identifier)
-        if cached is not None:return cached
-        if identifier not in self.versions:raise KeyError(f"Versión desconocida: {identifier}")
-        stored=read_json(self.path(identifier),{})
-        if stored.get("id")!=identifier:raise IOError(f"Manifiesto histórico inválido: {identifier}")
-        visiting.add(identifier)
-        try:
-            if isinstance(stored.get("entries"),dict):
-                entries=dict(stored["entries"])
-            elif stored.get("format")==self.FORMAT:
-                parent_id=stored.get("parent")
-                if parent_id:
-                    parent=self._reconstruct(parent_id,visiting);entries=dict(parent["entries"])
-                else:entries={}
-                delta=stored.get("entries_delta");deleted=stored.get("deleted_entries")
-                if not isinstance(delta,dict) or not isinstance(deleted,list):raise IOError(f"Diferencias históricas inválidas: {identifier}")
-                for name in deleted:
-                    if not isinstance(name,str):raise IOError(f"Ruta eliminada inválida: {identifier}")
-                    entries.pop(name,None)
-                entries.update(delta)
-            else:raise IOError(f"Formato histórico desconocido: {identifier}")
-            manifest={key:value for key,value in stored.items() if key not in {"entries_delta","deleted_entries"}}
-            manifest["entries"]=entries;self._remember(identifier,manifest);return manifest
-        finally:visiting.remove(identifier)
+        highest=max((version["sequence"] for version in self.versions.values()),default=0)
+        for path in self.directory.glob("v*.json"):
+            highest=max(highest,self.sequence_from_path(path))
+        return highest+1
     def get(self,identifier):
         if identifier is None:
             versions=self.ordered()
             if not versions:return None
             identifier=versions[-1]["id"]
-        return self._reconstruct(identifier,set())
+        if identifier not in self.versions:raise KeyError(f"Versión desconocida o manifiesto inválido: {identifier}")
+        manifest=self.manifests.get(identifier)
+        if manifest is None:
+            path=self.path(identifier)
+            try:
+                manifest=read_json(path,None)
+                manifest=self.validate(path,manifest)
+            except (ValueError,TypeError,UnicodeError,AttributeError) as error:
+                self.versions.pop(identifier,None);self.invalid_manifests[path.name]=str(error)
+                raise IOError(f"Manifiesto histórico inválido: {path.name} · {error}") from error
+            if len(self.manifests)>=3:self.manifests.pop(next(iter(self.manifests)))
+            self.manifests[identifier]=manifest
+        return manifest
     def save(self,manifest):
-        identifier=manifest["id"];self.path(identifier);entries=manifest.get("entries")
-        if not isinstance(entries,dict):raise ValueError("La versión necesita un inventario completo")
-        parent_id=manifest.get("parent")
-        if parent_id:
-            if parent_id==identifier:raise ValueError("Una versión no puede ser su propia versión padre")
-            parent=self.get(parent_id)
-            if parent is None:raise ValueError(f"Versión padre no disponible: {parent_id}")
-            previous=parent["entries"]
-        else:previous={}
-        delta={name:entry for name,entry in entries.items() if name not in previous or previous[name]!=entry}
-        deleted=[name for name in previous if name not in entries]
-        stored={key:value for key,value in manifest.items() if key!="entries"};stored["format"]=self.FORMAT;stored["entries_delta"]=delta;stored["deleted_entries"]=deleted;stored.pop("entries",None)
-        write_json(self.path(identifier),stored);self.versions[identifier]={key:value for key,value in stored.items() if key not in {"entries_delta","deleted_entries"}};self._remember(identifier,dict(manifest));return manifest
+        if not isinstance(manifest,dict):raise TypeError("Manifiesto inválido")
+        identifier=manifest.get("id")
+        path=self.path(identifier)
+        manifest=self.validate(path,manifest)
+        if path.exists() and identifier not in self.versions:
+            raise IOError(f"Se protege un manifiesto existente no reconocido: {path.name}. No se sobrescribirá.")
+        write_json(path,manifest)
+        self.versions[identifier]={key:value for key,value in manifest.items() if key!="entries"}
+        self.invalid_manifests.pop(path.name,None)
+        if identifier not in self.manifests and len(self.manifests)>=3:self.manifests.pop(next(iter(self.manifests)))
+        self.manifests[identifier]=manifest
+        return manifest

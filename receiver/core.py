@@ -1,8 +1,10 @@
+
 import sys,os,time,logging,subprocess
 from collections import deque
 from logging.handlers import RotatingFileHandler
 from PySide6.QtCore import QObject,Signal,QTimer,Qt
 from infrastructure import Infrastructure,DATA_DIRECTORY
+from infra.common import normalize_chat_url
 from cpp import CppLanguage
 from python import PythonLanguage
 from build import BuildManager
@@ -26,11 +28,29 @@ class CoreMixin:
     STOP_NAMES={"stop generating","stop streaming","stop response","detener generación","detener respuesta","detener generación de respuesta","dejar de generar"}
     STOP_IDS={"stop-button"}
     def __init__(self,application):
-        super().__init__();self.application=application;self.logger=configure_logger();self.started_at=time.perf_counter();self.logger.info("Inicializando CodeReceiver 1.3.8");self.infrastructure=Infrastructure();self.configuration=self.infrastructure.configuration;self.project=self.infrastructure.project;self.browser=self.infrastructure.browser;self.clipboard=self.infrastructure.clipboard;self.scanner=self.infrastructure.scanner;self.tasks=self.infrastructure.tasks;self.languages={"C++":CppLanguage(self.infrastructure),"Python":PythonLanguage(self.infrastructure)};self.build_manager=BuildManager(self.infrastructure);self.versioning=VersionManager(self.infrastructure);self.interface=Interface(self.configuration.snapshot());self.events=ApplicationEvents();self.jobs={};self.transfer_paths={};self.transfer_last_text=None;self.receive_records={};self.receive_target=None;self.receive_stage="off";self.receive_sequence=self.clipboard.sequence();self.receive_queue=deque();self.receive_error=None;self.scan_generation=0;self.last_build=None;self.last_transfer=None;self.deferred=None;self.deferred_version=None;self.closing=False;self.browser_was_authorized=False
+        super().__init__();self.application=application;self.logger=configure_logger();self.started_at=time.perf_counter();self.logger.info("Inicializando CodeReceiver 1.3.8");self.infrastructure=Infrastructure();self.configuration=self.infrastructure.configuration;self.project=self.infrastructure.project;self.browser=self.infrastructure.browser;self.clipboard=self.infrastructure.clipboard;self.scanner=self.infrastructure.scanner;self.tasks=self.infrastructure.tasks;self.languages={"C++":CppLanguage(self.infrastructure),"Python":PythonLanguage(self.infrastructure)};self.build_manager=BuildManager(self.infrastructure);self.versioning=VersionManager(self.infrastructure);self.interface=Interface(self.configuration.snapshot());self.events=ApplicationEvents();self.jobs={};self.transfer_paths={};self.transfer_last_text=None;self.receive_records={};self.receive_target=None;self.receive_stage="off";self.receive_sequence=self.clipboard.sequence();self.receive_queue=deque();self.receive_error=None;self.scan_generation=0;self.last_build=None;self.last_transfer=None;self.deferred=None;self.deferred_version=None;self.closing=False;self.browser_was_authorized=False;self.auto_project_switching=False
         self.events.result.connect(self.task_result,Qt.ConnectionType.QueuedConnection);self.events.error.connect(self.task_error,Qt.ConnectionType.QueuedConnection);self.events.status.connect(self.task_status,Qt.ConnectionType.QueuedConnection);self.events.finished.connect(self.task_finished,Qt.ConnectionType.QueuedConnection);self.interface.request.connect(self.dispatch)
         self.actions={"panel_open":self.panel_open,"panel_close":self.panel_close,"project_load":self.load_project,"project_select":self.select_project,"project_new":self.new_project,"project_edit":self.edit_project,"browser_authorize":self.authorize_browser,"browser_diagnostics":self.browser_diagnostics,"transfer_toggle":self.toggle_transfer,"transfer_clipboard":self.transfer_clipboard,"transfer_remove":self.remove_transfer,"transfer_clear":lambda payload:self.clear_transfer(),"transfer_start":self.start_transfer,"transfer_copy":self.copy_transfer,"transfer_cancel":lambda payload:self.cancel("transfer"),"receive_toggle":self.toggle_receive,"receive_clear":lambda payload:self.clear_received(),"terminal_open":lambda payload:self.open_terminal(),"build_start":lambda payload:self.start_build(),"build_cancel":lambda payload:self.cancel("build"),"build_copy_errors":lambda payload:self.copy_build_errors(),"version_select":self.select_version,"versions_refresh":lambda payload:self.refresh_versions(),"version_create":self.create_version,"version_view":self.view_version_file,"version_compare":self.compare_version_file,"version_file_history":self.show_file_history,"version_restore":self.request_restore,"versions_storage":lambda payload:self.show_storage(),"copy_path":self.copy_path,"settings_save":self.save_settings,"quit":lambda payload:self.quit()}
         self.scan_timer=QTimer(self);self.scan_timer.setInterval(65);self.scan_timer.timeout.connect(self.poll_selection);self.monitor_timer=QTimer(self);self.monitor_timer.setInterval(500);self.monitor_timer.timeout.connect(self.monitor_browser);self.transfer_timer=QTimer(self);self.transfer_timer.setSingleShot(True);self.transfer_timer.setInterval(self.AUTO_TRANSFER_DELAY);self.transfer_timer.timeout.connect(self.auto_transfer);self.application.aboutToQuit.connect(self.shutdown)
         self.logger.info("Infraestructura e interfaz inicializadas en %.1f ms",(time.perf_counter()-self.started_at)*1000)
+    def active_brave_conversation(self):
+        try:
+            handle=self.browser.gui.GetForegroundWindow()
+            if not self.browser.is_brave(handle):return None
+            from pywinauto import Desktop
+            window=Desktop(backend="uia").window(handle=handle).wrapper_object();matches=[]
+            for wrapper in window.descendants(control_type="Edit"):
+                try:
+                    element=wrapper.element_info.element;identity=self.browser.identity(element)
+                    if not any(name in identity for name in self.browser.ADDRESS_NAMES):continue
+                    value=str(wrapper.iface_value.CurrentValue or "").strip()
+                    if not value:continue
+                    url=normalize_chat_url(value)
+                    if url and url not in matches:matches.append(url)
+                except Exception:continue
+            return matches[0] if len(matches)==1 else None
+        except Exception as error:
+            self.logger.debug("No se pudo consultar la conversación activa de Brave: %s",error);return None
     def open_terminal(self):
         try:
             root,_=self.project.require();subprocess.Popen(["powershell.exe","-NoLogo"],cwd=str(root),creationflags=subprocess.CREATE_NEW_CONSOLE);self.status(f"PowerShell abierto: {root}","success")

@@ -1,6 +1,7 @@
+
 import os,json,threading
 from pathlib import Path
-from .common import DATA_DIRECTORY,hash_bytes,read_json,write_json
+from .common import DATA_DIRECTORY,hash_bytes,read_json,write_json,normalize_chat_url
 class Configuration:
     COLORS=("#70cfa0","#86b1ee","#e1ad72","#be93eb","#e1757e","#6fcbd1","#d5cc78","#ef91b7","#97b5d1","#b6d886")
     DEFAULTS={"root":"","base":".","language":"C++","chat_url":"","project_name":"","project_color":"#70cfa0","active_project":"","projects":[],"build_dir":"build","cpp_build_configuration":"Release","cpp_cmake_generator":"","python_entry":"main.py","python_exe":"","python_arguments":[],"exclude":[".git",".venv","venv","__pycache__","build",".vs","node_modules"],"auto_receive":False}
@@ -19,9 +20,7 @@ class Configuration:
         with self.lock:return self.data.get(key,default)
     def set(self,key,value):self.update(**{key:value})
     def update(self,**values):
-        if "chat_url" in values:
-            from .common import normalize_chat_url
-            values["chat_url"]=normalize_chat_url(values["chat_url"])
+        if "chat_url" in values:values["chat_url"]=normalize_chat_url(values["chat_url"])
         with self.lock:
             self.data.update(values);identifier=self.data.get("active_project")
             for record in self.data["projects"]:
@@ -44,6 +43,19 @@ class Configuration:
         with self.lock:
             record=next((record for record in self.data["projects"] if record["id"]==identifier),None)
             return json.loads(json.dumps(record)) if record else None
+    def find_project_by_chat_url(self,url):
+        if not url:return None
+        try:target=normalize_chat_url(url)
+        except (ValueError,TypeError):return None
+        target_id=target.rsplit("/c/",1)[-1]
+        with self.lock:
+            matches=[]
+            for record in self.data["projects"]:
+                try:
+                    candidate=normalize_chat_url(record.get("chat_url",""))
+                    if candidate and candidate.rsplit("/c/",1)[-1]==target_id:matches.append(record["id"])
+                except (ValueError,TypeError):continue
+            return matches[0] if len(matches)==1 else None
     def available_color(self):
         used={record.get("project_color") for record in self.data["projects"]};return next((color for color in self.COLORS if color not in used),self.COLORS[len(used)%len(self.COLORS)])
     def activate_project(self,identifier):

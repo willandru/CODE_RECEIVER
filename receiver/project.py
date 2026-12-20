@@ -1,3 +1,4 @@
+
 class ProjectMixin:
     def new_project(self,payload=None):
         if self.defer_scan(lambda:self.new_project(payload)):return
@@ -12,6 +13,18 @@ class ProjectMixin:
         if identifier==self.configuration.get("active_project") and self.project.root:return
         if self.defer_scan(lambda:self.select_project(identifier)):return
         self.ensure_idle();record=self.configuration.get_project(identifier);self.load_project({"root":record["root"],"base":record.get("base",".")})
+    def auto_select_project(self,identifier):
+        if not identifier or self.closing or self.auto_project_switching:return
+        if identifier==self.configuration.get("active_project") and self.project.root:return
+        if self.busy() or self.scanner.active:return
+        try:
+            record=self.configuration.get_project(identifier)
+            self.auto_project_switching=True
+            self.logger.info("Cambio automático de proyecto solicitado: %s",record.get("project_name",identifier))
+            self.load_project({"root":record["root"],"base":record.get("base",".")})
+        except Exception:
+            self.auto_project_switching=False
+            raise
     def load_project(self,payload):
         if self.defer_scan(lambda:self.load_project(payload)):return
         self.ensure_idle();root=str(payload.get("root","")).strip();base=str(payload.get("base",".")).strip() or "."
@@ -23,9 +36,9 @@ class ProjectMixin:
     def project_result(self):
         root,base=self.project.require();return {"root":str(root),"base":str(base),"name":root.name,"configuration":self.configuration.snapshot()}
     def project_loaded(self,result):
-        self.interface.apply_configuration(result["configuration"]);self.interface.set_versions([],{},None);self.interface.set_transfer_files([]);self.interface.build.set_output("");self.interface.build.copy_button.setEnabled(False);self.update_build_command();self.status(f"Proyecto cargado: {result['name']}","success","project");self.interface.close_panel();self.logger.info("Proyecto activo sin carga de historial: %s",result["root"])
+        self.auto_project_switching=False;self.interface.apply_configuration(result["configuration"]);self.interface.set_versions([],{},None);self.interface.set_transfer_files([]);self.interface.build.set_output("");self.interface.build.copy_button.setEnabled(False);self.update_build_command();self.status(f"Proyecto cargado: {result['name']}","success","project");self.interface.close_panel();self.logger.info("Proyecto activo sin carga de historial: %s",result["root"])
     def project_error(self,message):
-        self.interface.apply_configuration(self.configuration.snapshot());self.interface.show_panel("project",False);self.status(message,"error","project")
+        self.auto_project_switching=False;self.interface.apply_configuration(self.configuration.snapshot());self.interface.show_panel("project",False);self.status(message,"error","project")
     def panel_open(self,name):
         if name=="project":self.interface.project.configure(self.configuration.snapshot())
         elif name=="settings":self.interface.settings.configure(self.configuration.snapshot())
