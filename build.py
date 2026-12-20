@@ -1,3 +1,4 @@
+
 import threading
 from infrastructure import Cancellation
 from build_system.terminal import BuildTerminal
@@ -13,6 +14,7 @@ class BuildManager:
         if name not in self.engines:raise ValueError(f"BUILD no implementado para {name}")
         return self.engines[name]
     def command(self,language):return self.engine(language).command()
+    def open_terminal(self,cwd):return self.terminal.open(cwd)
     def copy_diagnostics(self,result,report):
         diagnostics=result.get("diagnostics","")
         if not result.get("success") and diagnostics:
