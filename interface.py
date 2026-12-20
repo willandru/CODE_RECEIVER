@@ -1,4 +1,3 @@
-
 from pathlib import Path
 __path__=[str(Path(__file__).resolve().parent/"interface")]
 from PySide6.QtCore import QObject,Signal
@@ -28,7 +27,6 @@ class Interface(QObject):
         elif "archivos copiados" in lower:self.notify("Código copiado",message,"success")
         elif lower.startswith(("build correcto","build completado")):self.notify("BUILD completado",message,"success")
         elif lower.startswith("build fallido"):self.notify("BUILD fallido",message,"error")
-        elif lower.startswith("proyecto cargado"):self.notify("Proyecto listo",message,"success")
         elif lower.startswith("brave autorizado"):self.notify("Brave autorizado",message,"success")
     def notify_transfer_changes(self,items):
         current={}
