@@ -1,3 +1,4 @@
+
 import json
 from pathlib import Path
 from PySide6.QtCore import Qt,QObject,Signal,QPointF,QRectF
@@ -430,7 +431,7 @@ class TextDialog(QDialog):
 class Interface(QObject):
     request=Signal(str,object)
     def __init__(self,configuration):
-        super().__init__();self.configuration=configuration;self.active_panel=None;self.dialogs=[];self.margin=10;self.gap=6;self.notifications=Notifications();self._transfer_signatures={};self._receive_signatures={};self._last_status_notification=None;self._last_status_level=None;QApplication.instance().setStyleSheet(Theme.STYLESHEET);self.toolbar=Toolbar();self.toolbar.request.connect(self.request.emit);self.toolbar.panel_requested.connect(self.toggle_panel);self.project=ProjectPanel();self.transfer=TransferPanel();self.receiver=ReceiverPanel();self.build=BuildPanel();self.versions=VersionsPanel();self.settings=SettingsPanel();self.panels={"project":self.project,"transfer":self.transfer,"receiver":self.receiver,"build":self.build,"versions":self.versions,"settings":self.settings}
+        super().__init__();self.configuration=configuration;self.active_panel=None;self.dialogs=[];self.margin=10;self.gap=6;self.notifications=Notifications();self._transfer_signatures={};self._receive_signatures={};QApplication.instance().setStyleSheet(Theme.STYLESHEET);self.toolbar=Toolbar();self.toolbar.request.connect(self.request.emit);self.toolbar.panel_requested.connect(self.toggle_panel);self.project=ProjectPanel();self.transfer=TransferPanel();self.receiver=ReceiverPanel();self.build=BuildPanel();self.versions=VersionsPanel();self.settings=SettingsPanel();self.panels={"project":self.project,"transfer":self.transfer,"receiver":self.receiver,"build":self.build,"versions":self.versions,"settings":self.settings}
         for panel in self.panels.values():panel.request.connect(self.request.emit);panel.closed.connect(self.close_panel);panel.setFixedWidth(self.toolbar.width())
         self.apply_configuration(configuration)
         for screen in QGuiApplication.screens():screen.availableGeometryChanged.connect(self.reposition)
@@ -438,19 +439,15 @@ class Interface(QObject):
     def notify(self,title,message="",kind="info",duration=None):
         self.notifications.show(title,message,kind,duration)
     def notify_status(self,message,level,panel=None):
-        message=str(message);level=str(level).lower()
+        message=str(message).strip();level=str(level).lower()
         if level=="error":
             self.notify("Error",message,"error");return
         if level=="warning":
             self.notify("Atención",message,"warning");return
         if level!="success":return
         lower=message.casefold()
-        if lower.startswith("transfer on"):self.notify("TRANSFER activado","Escaneo de rutas activo.","success")
-        elif lower.startswith("transfer off"):self.notify("TRANSFER detenido","El escaneo de rutas está desactivado.","info")
-        elif lower.startswith("receive on"):self.notify("RECEIVE activado","Esperando nombres y contenido de archivos.","success")
-        elif lower.startswith("receive off"):self.notify("RECEIVE detenido","La recepción está desactivada.","info")
-        elif lower.startswith("guardado:"):self.notify("Archivo recibido",message,"received")
-        elif "archivos enviados" in lower:self.notify("Transferencia completada",message,"success")
+        if lower.startswith(("transfer on","transfer off","receive on","receive off")):return
+        if "archivos transferidos" in lower:self.notify("Transferencia completada",message,"success")
         elif "archivos copiados" in lower:self.notify("Código copiado",message,"success")
         elif lower.startswith("build correcto") or lower.startswith("build completado"):self.notify("BUILD completado",message,"success")
         elif lower.startswith("build fallido"):self.notify("BUILD fallido",message,"error")
@@ -462,7 +459,7 @@ class Interface(QObject):
             name=str(entry.get("name",""));status=str(entry.get("status",""));current[name.casefold()]=(status,str(entry.get("path",name)))
         for key,(status,path) in current.items():
             previous=self._transfer_signatures.get(key)
-            if previous== (status,path):continue
+            if previous==(status,path):continue
             name=next((str(entry.get("name","")) for entry in items if str(entry.get("name","")).casefold()==key),key)
             if previous is None and status=="existing":self.notify("Archivo detectado",name,"info")
             elif status=="missing":self.notify("Archivo no disponible",name,"warning")
@@ -474,8 +471,8 @@ class Interface(QObject):
             name=str(entry.get("name",""));status=str(entry.get("status",""));message=str(entry.get("message",""));path=str(entry.get("path",name));key=name.casefold();signature=(status,message,path);current[key]=signature;previous=self._receive_signatures.get(key)
             if previous==signature:continue
             if status=="new" and (previous is None or previous[0]!="new"):self.notify("Archivo nuevo",name,"create")
+            elif status=="existing" and (previous is None or previous[0] not in ("existing","new")):self.notify("Archivo existente",name,"info")
             elif status=="saved" and (previous is None or previous[0]!="saved"):self.notify("Archivo recibido",name,"received")
-            elif status=="invalid":self.notify("Archivo inválido",message or path,"error")
         self._receive_signatures=current
     def screen_added(self,screen):screen.availableGeometryChanged.connect(self.reposition);self.reposition()
     def reposition(self,*args):
