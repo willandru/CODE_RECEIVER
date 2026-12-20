@@ -16,11 +16,12 @@ class ProjectMixin:
     def auto_select_project(self,identifier):
         if not identifier or self.closing or self.auto_project_switching:return
         if identifier==self.configuration.get("active_project") and self.project.root:return
-        if self.busy() or self.scanner.active:return
+        if self.busy():return
         try:
             record=self.configuration.get_project(identifier)
             self.auto_project_switching=True
             self.logger.info("Cambio automático de proyecto solicitado: %s",record.get("project_name",identifier))
+            if self.scanner.active:self.stop_scanner()
             self.load_project({"root":record["root"],"base":record.get("base",".")})
         except Exception:
             self.auto_project_switching=False
