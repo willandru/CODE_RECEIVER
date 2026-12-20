@@ -1,4 +1,3 @@
-
 import time,subprocess
 from pathlib import Path
 from infrastructure import normalize_chat_url,safe_path
@@ -332,14 +331,17 @@ class Orchestration:
         def work(cancel,report):
             cancel.check();return {"id":identifier,"tree":self.versioning.tree(identifier)}
         self.run("version_select",None,work,lambda result:self.interface.set_version_tree(result["id"],result["tree"]))
-    def create_version(self,payload):
-        self.ensure_idle();self.ensure_project();description=self.interface.input("Nueva versión","Descripción","")
-        if description is None:return
+    def create_version(self,payload=None):
+        if self.closing or "version_create" in self.jobs:return
+        self.ensure_idle();self.ensure_project()
+        self.status("Creando PUSH","busy","versions")
         def work(cancel,report):
-            self.versioning.snapshot(description or "Versión manual","manual",cancel,report,True);return self.version_data()
+            cancel.check();self.versioning.snapshot("PUSH","manual",cancel,report,True);cancel.check();return self.version_data()
         def completed(data):
-            self.update_versions(data);self.status(f"Versión creada: {data['selected']}","success","versions")
-        self.run("version_create","versions",work,completed)
+            self.update_versions(data);self.status(f"PUSH creado: {data['selected']}","success","versions")
+        def failed(message):
+            self.status(f"Error creando PUSH: {message}","error","versions")
+        self.run("version_create","versions",work,completed,failed)
     def view_version_file(self,payload):
         self.ensure_idle();identifier=payload["id"];name=payload["path"]
         def work(cancel,report):
