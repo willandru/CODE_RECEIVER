@@ -1,9 +1,8 @@
-
 import os
 from pathlib import Path
-from PySide6.QtCore import Qt,Signal
+from PySide6.QtCore import Qt,Signal,QPoint
 from PySide6.QtGui import QColor,QPainter,QBrush,QIcon,QPixmap
-from PySide6.QtWidgets import QWidget,QFrame,QLabel,QPushButton,QTreeWidget,QTreeWidgetItem,QHBoxLayout,QVBoxLayout,QHeaderView,QMenu,QSizePolicy,QStyle
+from PySide6.QtWidgets import QWidget,QFrame,QLabel,QPushButton,QTreeWidget,QTreeWidgetItem,QHBoxLayout,QVBoxLayout,QHeaderView,QMenu,QSizePolicy,QStyle,QApplication
 class Theme:
     WIDTH=330
     BACKGROUND="#22252b"
@@ -122,20 +121,42 @@ class FloatingWindow(QFrame):
 class ProjectSelector(QPushButton):
     request=Signal(str,object)
     def __init__(self):
-        super().__init__();self.projects=[];self.active="";self.project_name="";self.color=Theme.MUTED;self.message="";self.setFixedSize(28,28);self.setIcon(Widgets.color_icon(self.color));self.clicked.connect(self.open_menu);self.setToolTip("Seleccionar proyecto")
+        super().__init__();self.projects=[];self.active="";self.project_name="";self.color=Theme.MUTED;self.message="";self.popup=None;self.expanded="";self.rows={};self.setFixedSize(28,28);self.setIcon(Widgets.color_icon(self.color));self.clicked.connect(self.open_menu);self.setToolTip("Seleccionar proyecto")
     def configure(self,configuration):
         self.projects=list(configuration.get("projects",[]));self.active=configuration.get("active_project","");self.project_name=configuration.get("project_name","");self.color=configuration.get("project_color",Theme.MUTED) if self.active else Theme.MUTED;self.setIcon(Widgets.color_icon(self.color));self.refresh_tooltip()
+        if self.popup and self.popup.isVisible():self.refresh_rows()
     def set_status(self,message,level):self.message=str(message);self.refresh_tooltip()
     def refresh_tooltip(self):self.setToolTip((self.project_name or "Seleccionar proyecto")+("\n"+self.message if self.message else ""))
+    def position_popup(self):
+        if not self.popup:return
+        self.popup.layout().activate();self.popup.adjustSize();point=self.mapToGlobal(QPoint(0,0));screen=QApplication.screenAt(point) or QApplication.primaryScreen()
+        if screen:
+            area=screen.availableGeometry();x=max(area.left(),min(point.x(),area.right()-self.popup.width()+1));y=point.y()-self.popup.height()-5
+            if y<area.top():y=point.y()+self.height()+5
+            y=max(area.top(),min(y,area.bottom()-self.popup.height()+1));self.popup.move(x,y)
+        else:self.popup.move(point.x(),point.y()-self.popup.height()-5)
+    def refresh_rows(self):
+        for identifier,(button,actions,name) in self.rows.items():
+            button.setText(name+("  ✓" if identifier==self.active else ""));button.setChecked(identifier==self.expanded);actions.setVisible(identifier==self.expanded)
+        self.position_popup()
+    def expand_project(self,identifier):
+        self.expanded="" if self.expanded==identifier else identifier;self.refresh_rows()
+        if identifier!=self.active:self.request.emit("project_select",identifier)
+    def execute_action(self,action,identifier=None):
+        if self.popup:self.popup.hide()
+        self.request.emit(action,identifier)
     def open_menu(self):
-        menu=QMenu(self);actions={}
+        if self.popup:
+            if self.popup.isVisible():self.popup.hide();return
+            self.popup.deleteLater();self.popup=None
+        self.expanded="";self.rows={};self.popup=QFrame(self,Qt.WindowType.Popup|Qt.WindowType.FramelessWindowHint);self.popup.setObjectName("ProjectPopup");self.popup.setFixedWidth(215);self.popup.setStyleSheet("QFrame#ProjectPopup{background:#282c34;border:1px solid #414853;border-radius:5px;}QPushButton{border:none;border-radius:3px;padding:4px 7px;min-height:18px;}QPushButton:hover{background:#373e49;}QPushButton:checked{background:#35465e;}")
+        layout=QVBoxLayout(self.popup);layout.setContentsMargins(5,5,5,5);layout.setSpacing(2)
         for project in self.projects:
-            identifier=project["id"];name=project.get("project_name") or Path(project["root"]).name;action=menu.addAction(Widgets.color_icon(project.get("project_color",Theme.MUTED)),name+("  ✓" if identifier==self.active else ""));action.setToolTip(project.get("root",""));actions[action]=identifier
-        if self.projects:menu.addSeparator()
-        new=menu.addAction("+ Nuevo proyecto");edit=menu.addAction("Editar proyecto activo");edit.setEnabled(bool(self.active));Widgets.fit_menu(menu);point=self.mapToGlobal(self.rect().topLeft());point.setY(point.y()-menu.sizeHint().height()-5);selected=menu.exec(point)
-        if selected in actions:self.request.emit("project_select",actions[selected])
-        elif selected==new:self.request.emit("project_new",None)
-        elif selected==edit:self.request.emit("project_edit",None)
+            identifier=project["id"];name=project.get("project_name") or Path(project["root"]).name;button=Widgets.button(name,lambda key=identifier:self.expand_project(key),project.get("root",""),checkable=True);button.setIcon(Widgets.color_icon(project.get("project_color",Theme.MUTED)));button.setStyleSheet("text-align:left;");layout.addWidget(button)
+            actions=QWidget(self.popup);action_layout=QVBoxLayout(actions);action_layout.setContentsMargins(24,0,0,0);action_layout.setSpacing(1)
+            edit=Widgets.button("Editar",lambda key=identifier:self.execute_action("project_edit",key));edit.setStyleSheet("text-align:left;color:#919aa8;");remove=Widgets.button("Eliminar",lambda key=identifier:self.execute_action("project_remove",key));remove.setStyleSheet("QPushButton{text-align:left;color:#919aa8;}QPushButton:hover{color:#e1757e;background:#373e49;}");action_layout.addWidget(edit);action_layout.addWidget(remove);layout.addWidget(actions);actions.hide();self.rows[identifier]=(button,actions,name)
+        if self.projects:layout.addWidget(Widgets.line())
+        new=Widgets.button("+",lambda:self.execute_action("project_new"),"Nuevo proyecto");new.setStyleSheet("font-size:16px;color:#919aa8;padding:1px;");layout.addWidget(new);self.refresh_rows();self.popup.show();self.position_popup()
 class Toolbar(FloatingWindow):
     request=Signal(str,object)
     panel_requested=Signal(str)

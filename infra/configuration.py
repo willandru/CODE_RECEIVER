@@ -1,4 +1,3 @@
-
 import os,json,threading
 from pathlib import Path
 from .common import DATA_DIRECTORY,hash_bytes,read_json,write_json,normalize_chat_url
@@ -84,5 +83,12 @@ class Configuration:
             return self.activate_project(identifier)
     def remove_project(self,identifier):
         with self.lock:
-            if identifier==self.data.get("active_project"):raise RuntimeError("Cambia de proyecto antes de retirar el proyecto activo")
-            self.data["projects"]=[record for record in self.data["projects"] if record["id"]!=identifier];self.save()
+            self.get_project(identifier);previous=self.snapshot()
+            try:
+                self.data["projects"]=[record for record in self.data["projects"] if record["id"]!=identifier]
+                if identifier==self.data.get("active_project"):
+                    for key in self.PROJECT_KEYS:self.data[key]=json.loads(json.dumps(self.DEFAULTS[key]))
+                    self.data["active_project"]=""
+                self.save();return self.snapshot()
+            except Exception:
+                self.data=previous;raise

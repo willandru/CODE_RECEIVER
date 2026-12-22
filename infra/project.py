@@ -40,6 +40,14 @@ class Project:
         with self.lock:
             configuration=self.configuration.register_project(root,relative,language);self.root=root;self.base=directory;self.entries=entries;self.language=language;self.identifier=configuration["active_project"];self.indexed=indexed
         report(f"Proyecto disponible: {root.name} · {language}");return entries
+    def clear(self):
+        with self.lock:
+            self.root=None;self.base=None;self.entries={};self.language=None;self.identifier=None;self.indexed=False
+    def remove(self,identifier):
+        with self.lock:
+            configuration=self.configuration.remove_project(identifier)
+            if self.identifier==identifier:self.clear()
+            return configuration
     def select(self,identifier):
         record=self.configuration.get_project(identifier);return self.load(record["root"],record.get("base","."))
     def restore(self):

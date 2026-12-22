@@ -1,11 +1,25 @@
-
 class ProjectMixin:
     def new_project(self,payload=None):
         if self.defer_scan(lambda:self.new_project(payload)):return
         self.ensure_idle();self.stop_scanner();self.interface.show_panel("project",False);self.interface.project.configure({"root":"","base":"."})
     def edit_project(self,payload=None):
         if self.defer_scan(lambda:self.edit_project(payload)):return
-        self.ensure_idle();self.stop_scanner();self.interface.show_panel("project",False);self.interface.project.configure(self.configuration.snapshot())
+        self.ensure_idle();self.stop_scanner();configuration=self.configuration.get_project(payload) if payload else self.configuration.snapshot();self.interface.show_panel("project",False);self.interface.project.configure(configuration)
+    def remove_project(self,identifier):
+        if self.defer_scan(lambda:self.remove_project(identifier)):return
+        self.ensure_idle();record=self.configuration.get_project(identifier);name=record.get("project_name") or record["root"]
+        if not self.interface.confirm("Eliminar proyecto",f"¿Retirar {name} de CodeReceiver?\n\nNo se eliminarán sus archivos ni su historial de versiones."):return
+        active=identifier==self.configuration.get("active_project") or identifier==self.project.identifier
+        if active:
+            self.stop_scanner();self.transfer_timer.stop();self.clear_received();self.clear_transfer(True);self.last_transfer=None;self.last_build=None;self.deferred_version=None;self.auto_project_switching=False;self.scan_generation+=1;self.browser_probe_epoch+=1
+        configuration=self.project.remove(identifier);self.interface.apply_configuration(configuration);self.logger.info("Proyecto retirado del registro: %s",name)
+        if not active:
+            self.status(f"Proyecto eliminado: {name}","success","project");return
+        self.interface.set_versions([],{},None);self.interface.set_transfer_files([]);self.interface.build.set_output("");self.interface.build.copy_button.setEnabled(False);self.interface.set_build_command("");self.interface.close_panel()
+        self.status(f"Proyecto eliminado: {name}","success","project")
+        remaining=configuration.get("projects",[])
+        if remaining:self.select_project(remaining[0]["id"])
+        else:self.status("Sin proyecto seleccionado","success","project")
     def restore_project(self):
         root=self.configuration.get("root")
         if root:self.load_project({"root":root,"base":self.configuration.get("base",".")})

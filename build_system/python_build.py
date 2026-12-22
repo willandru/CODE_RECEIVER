@@ -37,7 +37,7 @@ class PythonBuild:
     def command(self):
         root,_=self.project.require();return {"cwd":str(root),"executable":self.interpreter(),"arguments":["-u",str(self.entry()),*self.arguments()]}
     def validate(self,cancel,report):
-        root,base=self.project.require();excluded={str(name).casefold() for name in self.configuration.get("exclude",[])};errors=[];count=0
+        root,base=self.project.require();excluded={str(name).casefold() for name in self.configuration.get("exclude",[])};errors=[];compilation_errors=[];count=0
         for directory,folders,files in os.walk(base,followlinks=False):
             cancel.check();folders[:]=[name for name in folders if name.casefold() not in excluded and not is_link(Path(directory)/name)]
             for filename in files:
@@ -46,9 +46,17 @@ class PythonBuild:
                 path=Path(directory)/filename
                 if is_link(path):continue
                 name=path.relative_to(root).as_posix();count+=1
-                try:PythonFilePolicy.validate_content(name,PythonFilePolicy.read(path))
-                except Exception as error:errors.append(str(error));report(str(error))
-        report(f"Validación Python: {count} archivos · {len(errors)} errores");output="\n".join(errors);return {"success":not errors,"code":1 if errors else 0,"output":output,"diagnostics":"\n".join(output.splitlines()[:200]),"files":count,"errors":len(errors),"warnings":0}
+                try:
+                    text=PythonFilePolicy.read(path)
+                    PythonFilePolicy.validate_content(name,text)
+                except Exception as error:
+                    message=str(error);errors.append(message);report(message)
+                    cause=error.__cause__
+                    if isinstance(cause,SyntaxError):
+                        compilation_errors.append(message)
+        report(f"Validación Python: {count} archivos · {len(errors)} errores · {len(compilation_errors)} errores de sintaxis")
+        output="\n".join(errors);compilation="\n".join("\n".join(compilation_errors).splitlines()[:200])
+        return {"success":not errors,"code":1 if errors else 0,"output":output,"diagnostics":"\n".join(output.splitlines()[:200]),"compilation_diagnostics":compilation,"category":"success" if not errors else "compilation" if compilation else "infrastructure","files":count,"errors":len(errors),"warnings":0}
     def build(self,cancel,report):
         cancel.check();command=self.command();report("Validando proyecto Python");validation=self.validate(cancel,report)
         if not validation["success"]:return validation
