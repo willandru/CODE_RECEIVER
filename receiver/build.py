@@ -56,7 +56,7 @@ class BuildMixin:
         finally:self.browser.clear_composer()
     def start_build(self):
         if self.closing or "build" in self.jobs:return
-        self.ensure_idle();self.ensure_project();self.stop_scanner();self.deferred_version=None;language=self.language_name;self.last_build=None;self.interface.build.set_output("");self.interface.build.copy_button.setEnabled(False);self.update_build_command();self.status(f"Iniciando BUILD de {language}","busy","build")
+        self.ensure_idle();self.ensure_project();self.stop_scanner();self.deferred_version=None;language=self.language_name;mode=self.configuration.get("build_mode","build");label="BUILD & RUN" if mode=="build_run" else "BUILD";self.last_build=None;self.interface.build.set_output("");self.interface.build.copy_button.setEnabled(False);self.update_build_command();self.status(f"Iniciando {label} de {language}","busy","build")
         def work(cancel,report):
             cancel.check();result=self.build_manager.build(language,cancel,report);cancel.check()
             if not result.get("success") and result.get("category")=="compilation" and result.get("compilation_diagnostics") and result.get("compiled") is not True:
@@ -71,12 +71,14 @@ class BuildMixin:
             elif result.get("chat_error"):
                 self.status(f"BUILD finalizado · No se enviaron los diagnósticos: {result['chat_error']}","warning","build")
             elif result.get("success"):
-                if result.get("launched"):
+                if result.get("run_executed"):message="BUILD correcto · RUN finalizado correctamente"
+                elif result.get("launched"):
                     executable=Path(result["executable"]).name;message=f"BUILD correcto · {executable} iniciado" if result.get("process_running") else f"BUILD correcto · {executable} finalizó"
                 else:message="BUILD completado"
                 self.status(message,"success","build")
-            elif result.get("category")=="interrupted":self.status("BUILD interrumpido · Sin envío","warning","build")
-            elif result.get("compiled"):self.status("Compilación correcta · Error de ejecución local","warning","build")
+            elif result.get("category")=="interrupted":
+                self.status("BUILD correcto · RUN interrumpido · Sin envío" if result.get("compiled") else "BUILD interrumpido · Sin envío","warning","build")
+            elif result.get("compiled"):self.status("BUILD correcto · Error de ejecución RUN · Sin envío","warning","build")
             elif result.get("category")=="compilation":self.status("Error de compilación","error","build")
             else:self.status("BUILD finalizado · Diagnóstico local","warning","build")
         def failed(message):

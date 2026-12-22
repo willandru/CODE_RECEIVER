@@ -60,12 +60,9 @@ class ProjectMixin:
         elif name=="transfer":self.refresh_transfer()
         elif name=="receiver":self.refresh_received()
         elif name=="build":
-            self.update_build_command()
+            self.interface.build.configure(self.configuration.snapshot())
+            self.interface.build.set_busy(self.busy())
             if not self.project.root:self.status("Selecciona un proyecto","warning","build")
-            elif "build" in self.jobs:self.status("BUILD en ejecución","busy","build")
-            elif not self.busy():self.start_build()
-            elif "scan" in self.jobs:self.defer_scan(self.resume_build_if_visible)
-            else:self.status("Hay una operación activa","warning","build")
         elif name=="versions":
             if not self.project.root:self.status("Selecciona un proyecto","warning","versions")
             elif not self.busy():
@@ -74,9 +71,13 @@ class ProjectMixin:
             else:self.status("Hay una operación activa","warning","versions")
     def resume_versions_if_visible(self):
         if self.interface.active_panel=="versions" and self.project.root and not self.busy():self.refresh_versions()
-    def resume_build_if_visible(self):
-        if self.interface.active_panel=="build" and self.project.root and not self.busy():self.start_build()
     def panel_close(self,name):
         if name=="versions":self.deferred_version=None
     def save_settings(self,payload):
-        self.ensure_idle();self.ensure_project();self.configuration.update(**payload);self.interface.apply_configuration(self.configuration.snapshot());self.update_build_command();self.status("Configuración guardada","success","settings")
+        self.ensure_idle();self.ensure_project();payload=dict(payload);panel="build" if "build_command" in payload else "settings"
+        if panel=="build":
+            identifier=payload.pop("project_id",None)
+            if identifier!=self.configuration.get("active_project") or identifier!=self.project.identifier:raise RuntimeError("El proyecto activo ha cambiado. Abre nuevamente la configuración BUILD")
+        self.configuration.update(**payload);configuration=self.configuration.snapshot();self.interface.apply_configuration(configuration);self.update_build_command()
+        if panel=="build":self.interface.build.configure(configuration)
+        self.status("Configuración BUILD guardada" if panel=="build" else "Configuración guardada","success",panel)

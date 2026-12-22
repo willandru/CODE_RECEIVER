@@ -162,14 +162,14 @@ class Toolbar(FloatingWindow):
     panel_requested=Signal(str)
     QUICK_MESSAGES=("Hola","Buenos días","Buenas tardes","Buenas noches","¿Cómo estás?","Muchas gracias","Continuemos.","Tengo una pregunta.")
     def __init__(self):
-        super().__init__("FloatingBar",Theme.WIDTH,40);self.buttons={};self.active_panel=None;self.transfer_active=False;self.receiver_active=False;self.project=ProjectSelector();self.project.request.connect(self.request.emit);layout=QHBoxLayout(self);layout.setContentsMargins(5,3,5,3);layout.setSpacing(2);layout.addWidget(self.project);separator=QFrame();separator.setFixedSize(1,20);separator.setStyleSheet(f"background:{Theme.BORDER};border:none;");layout.addWidget(separator)
+        super().__init__("FloatingBar",Theme.WIDTH,40);self.buttons={};self.active_panel=None;self.transfer_active=False;self.receiver_active=False;self.build_mode="build";self.project=ProjectSelector();self.project.request.connect(self.request.emit);layout=QHBoxLayout(self);layout.setContentsMargins(5,3,5,3);layout.setSpacing(2);layout.addWidget(self.project);separator=QFrame();separator.setFixedSize(1,20);separator.setStyleSheet(f"background:{Theme.BORDER};border:none;");layout.addWidget(separator)
         self.quick_menu=QMenu(self)
         for message in self.QUICK_MESSAGES:
             action=self.quick_menu.addAction(message)
             action.triggered.connect(lambda checked=False,value=message:self.request.emit("quick_message",value))
         Widgets.fit_menu(self.quick_menu)
         self.quick_button=Widgets.button("☁",tooltip="Mensajes rápidos para ChatGPT");self.quick_button.setFixedSize(29,28);self.quick_button.setMenu(self.quick_menu);self.quick_button.setStyleSheet("QPushButton{font-size:17px;padding:2px;}QPushButton::menu-indicator{image:none;width:0px;}");layout.addWidget(self.quick_button)
-        for name,label,tooltip in [("transfer","↑ Transfer","Activar o detener transferencia"),("receiver","↓ Receive","Activar o detener recepción"),("build","BUILD","Clic izquierdo: compilar · Clic derecho: abrir resultados"),("versions","◷","Versiones"),("settings","⚙","Configuración")]:
+        for name,label,tooltip in [("transfer","↑ Transfer","Activar o detener transferencia"),("receiver","↓ Receive","Activar o detener recepción"),("build","BUILD","Clic izquierdo: compilar · Clic derecho: configurar"),("versions","◷","Versiones"),("settings","⚙","Configuración")]:
             if name in ("transfer","receiver"):
                 button=ModeButton(label);button.setToolTip(tooltip);button.leftClicked.connect(lambda key=name:self.request.emit("transfer_toggle" if key=="transfer" else "receive_toggle",not (self.transfer_active if key=="transfer" else self.receiver_active)));button.rightClicked.connect(lambda key=name:self.panel_requested.emit(key))
             elif name=="build":
@@ -182,13 +182,15 @@ class Toolbar(FloatingWindow):
         if menu.exec(self.mapToGlobal(position))==close:self.request.emit("quit",None)
     def refresh_modes(self):
         transfer=self.buttons["transfer"];receiver=self.buttons["receiver"];transfer.setStyleSheet(f"color:{Theme.YELLOW};font-weight:600;" if self.transfer_active else "");receiver.setStyleSheet(f"color:{Theme.BLUE};font-weight:600;" if self.receiver_active else "");transfer.setToolTip("TRANSFER ON · Clic izquierdo para detener · Clic derecho para abrir panel" if self.transfer_active else "TRANSFER OFF · Clic izquierdo para activar · Clic derecho para abrir panel");receiver.setToolTip("RECEIVE ON · Clic izquierdo para detener · Clic derecho para abrir panel" if self.receiver_active else "RECEIVE OFF · Clic izquierdo para activar · Clic derecho para abrir panel")
+        build=self.buttons["build"];run=self.build_mode=="build_run";build.setText("B & R" if run else "BUILD");build.setToolTip("BUILD & RUN · Clic izquierdo: compilar y ejecutar · Clic derecho: configurar" if run else "BUILD · Clic izquierdo: compilar · Clic derecho: configurar")
     def set_transfer_active(self,active):self.transfer_active=bool(active);self.refresh_modes()
     def set_receiver_active(self,active):self.receiver_active=bool(active);self.refresh_modes()
     def set_panel(self,name):
         self.active_panel=name
         for key,button in self.buttons.items():
             if key not in ("transfer","receiver"):button.setChecked(key==name)
-    def configure(self,configuration):self.project.configure(configuration)
+    def configure(self,configuration):
+        self.project.configure(configuration);self.build_mode=configuration.get("build_mode","build");self.refresh_modes()
     def set_status(self,message,level="success"):self.project.set_status(message,level)
     def set_locked(self,locked):self.project.setEnabled(not locked);self.quick_button.setEnabled(not locked)
     def set_receiver_active_legacy(self,active):self.set_receiver_active(active)

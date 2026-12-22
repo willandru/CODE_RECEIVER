@@ -57,30 +57,46 @@ class ReceiverPanel(FloatingPanel):
     def set_busy(self,busy):self.busy=bool(busy);self.update_controls()
 class BuildPanel(FloatingPanel):
     def __init__(self):
-        super().__init__("BUILD",295);self.command=Widgets.label("",True,True);self.command.setWordWrap(True);self.output=QPlainTextEdit();self.output.setMinimumWidth(0);self.output.setReadOnly(True);self.output.setFont(QFont("Consolas",9));self.output.document().setMaximumBlockCount(5000);self.start_button=Widgets.button("BUILD",lambda:self.emit("build_start"),primary=True);self.cancel_button=Widgets.button("Detener",lambda:self.emit("build_cancel"));self.cancel_button.setEnabled(False);self.copy_button=Widgets.button("Copiar errores",lambda:self.emit("build_copy_errors"));self.copy_button.setEnabled(False);self.layout.addWidget(self.command);self.layout.addWidget(self.output,1);self.layout.addLayout(Widgets.horizontal(self.start_button,self.cancel_button,None,self.copy_button));self.add_status()
+        super().__init__("Configuración BUILD");self.project_id="";self.busy=False;self.language="C++";self.last_command="";self.last_output="";self.last_result={};self.mode="build"
+        self.project_name=Widgets.label("",True,True);self.project_name.setWordWrap(True);self.build_dir=Widgets.field("Directorio relativo al proyecto");self.build_command=Widgets.field("Comando PowerShell");self.build_command.setFont(QFont("Consolas",9));self.run_command=Widgets.field("Comando de ejecución");self.run_command.setFont(QFont("Consolas",9))
+        self.build_mode_button=Widgets.button("BUILD",lambda:self.set_mode("build"),checkable=True);self.run_mode_button=Widgets.button("BUILD & RUN",lambda:self.set_mode("build_run"),checkable=True);self.save_button=Widgets.button("Guardar",self.save,primary=True)
+        self.copy_button=Widgets.button("Copiar errores",lambda:self.emit("build_copy_errors"));self.copy_button.setParent(self);self.copy_button.hide();self.copy_button.setEnabled(False)
+        self.layout.addWidget(self.project_name);self.layout.addWidget(Widgets.line());self.layout.addWidget(Widgets.label("Modo de ejecución",True));self.layout.addLayout(Widgets.horizontal(self.build_mode_button,self.run_mode_button));self.layout.addWidget(Widgets.label("Directorio BUILD / RUN",True));self.layout.addWidget(self.build_dir);self.layout.addWidget(Widgets.label("Comando BUILD",True));self.layout.addWidget(self.build_command);self.layout.addWidget(Widgets.label("Comando RUN",True));self.layout.addWidget(self.run_command);self.layout.addLayout(Widgets.horizontal(None,self.save_button));self.add_status();self.update_controls()
+    def set_mode(self,mode):
+        self.mode=mode if mode in ("build","build_run") else "build";self.update_controls()
+    def configure(self,configuration):
+        self.project_id=configuration.get("active_project","");self.project_name.setText(configuration.get("project_name","") or "Sin proyecto seleccionado");self.language=configuration.get("language","C++");python=self.language=="Python";command=str(configuration.get("build_command","") or "");directory=str(configuration.get("build_dir","." if python else "build"))
+        if not command:
+            if python:command="python -u main.py";directory="."
+            else:command="cmake --build . --config "+configuration.get("cpp_build_configuration","Release")
+        self.build_dir.setText(directory);self.build_command.setText(command);self.run_command.setText(str(configuration.get("run_command","") or ""));self.set_mode(configuration.get("build_mode","build"));self.set_status("");self.update_controls()
+    def save(self):
+        if not self.project_id or self.busy:return
+        command=self.build_command.text();run=self.run_command.text();directory=self.build_dir.text().strip() or "."
+        if not command.strip():self.set_status("Introduce un comando BUILD","error");return
+        if self.mode=="build_run" and not run.strip():self.set_status("Introduce un comando RUN","error");return
+        if any(character in value for value in (command,run) for character in ("\n","\r")):self.set_status("Cada comando debe ocupar una sola línea","error");return
+        self.emit("settings_save",{"project_id":self.project_id,"build_dir":directory,"build_command":command,"run_command":run,"build_mode":self.mode})
+    def update_controls(self):
+        enabled=bool(self.project_id) and not self.busy
+        self.build_mode_button.setChecked(self.mode=="build");self.run_mode_button.setChecked(self.mode=="build_run")
+        for widget in (self.build_dir,self.build_command,self.build_mode_button,self.run_mode_button,self.save_button):widget.setEnabled(enabled)
+        self.run_command.setEnabled(enabled and self.mode=="build_run")
     def set_command(self,command):
-        if isinstance(command,dict):command=" ".join([command.get("executable",""),*map(str,command.get("arguments",[]))])
-        self.command.setText(str(command));self.command.setToolTip(str(command))
-    def set_language(self,language):
-        self.title.setText("BUILD" if language=="C++" else "Ejecutar");self.start_button.setText("BUILD" if language=="C++" else "Ejecutar")
-    def set_output(self,text):self.output.setPlainText(str(text))
-    def append_output(self,text):self.output.appendPlainText(str(text))
+        if isinstance(command,dict):
+            text=" ".join([command.get("executable",""),*map(str,command.get("arguments",[]))]);cwd=command.get("cwd","");command=f"PS {cwd}> {text}" if cwd else text
+        self.last_command=str(command)
+    def set_language(self,language):self.language=language
+    def set_output(self,text):self.last_output=str(text)
+    def append_output(self,text):self.last_output+="\n"+str(text)
     def set_result(self,result):
-        self.set_output(result.get("output",""));self.copy_button.setEnabled(bool(result.get("diagnostics")));self.set_status("Completado" if result.get("success") else f"Error · código {result.get('code')}","success" if result.get("success") else "error")
-    def set_busy(self,busy):
-        self.start_button.setEnabled(not busy);self.cancel_button.setEnabled(busy)
-        if busy:self.copy_button.setEnabled(False)
+        self.last_result=dict(result);self.set_output(result.get("output",""));self.copy_button.setEnabled(bool(result.get("diagnostics")))
+    def set_busy(self,busy):self.busy=bool(busy);self.update_controls()
 class SettingsPanel(FloatingPanel):
     def __init__(self):
-        super().__init__("Configuración");self.chat_url=Widgets.field("https://chatgpt.com/c/...");self.project_name=Widgets.label("",True,True);self.project_name.setWordWrap(True);self.layout.addWidget(self.project_name);self.layout.addWidget(Widgets.label("Conversación de ChatGPT",True));self.layout.addWidget(self.chat_url);self.layout.addWidget(Widgets.line());self.build_dir=Widgets.field("build","build");self.build_configuration=QComboBox();self.build_configuration.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon);self.build_configuration.setMinimumContentsLength(8);self.build_configuration.addItems(["Release","Debug","RelWithDebInfo","MinSizeRel"]);self.generator=Widgets.field("Automático");self.python_exe=Widgets.field("Intérprete automático");self.python_entry=Widgets.field("main.py","main.py");self.python_arguments=Widgets.field('["argumento"]',"[]");self.exclusions=QPlainTextEdit();self.exclusions.setMinimumWidth(0);self.exclusions.setMaximumHeight(75)
-        self.cpp_fields=QWidget();cpp_form=QFormLayout(self.cpp_fields);cpp_form.setContentsMargins(0,0,0,0);cpp_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow);cpp_form.addRow("BUILD",self.build_dir);cpp_form.addRow("Configuración",self.build_configuration);cpp_form.addRow("Generador CMake",self.generator)
-        self.python_fields=QWidget();python_form=QFormLayout(self.python_fields);python_form.setContentsMargins(0,0,0,0);python_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow);python_form.addRow("Intérprete",self.python_exe);python_form.addRow("Entrada",self.python_entry);python_form.addRow("Argumentos",self.python_arguments)
-        self.layout.addWidget(self.cpp_fields);self.layout.addWidget(self.python_fields);self.layout.addWidget(Widgets.label("Exclusiones del versionado",True));self.layout.addWidget(self.exclusions);self.diagnostics_button=Widgets.button("Diagnóstico Brave",lambda:self.emit("browser_diagnostics"));self.exit_button=Widgets.button("Salir",lambda:self.emit("quit"));self.save_button=Widgets.button("Guardar",self.save,primary=True);self.layout.addLayout(Widgets.horizontal(self.exit_button,self.diagnostics_button,None,self.save_button));self.add_status()
+        super().__init__("Configuración");self.chat_url=Widgets.field("https://chatgpt.com/c/...");self.project_name=Widgets.label("",True,True);self.project_name.setWordWrap(True);self.layout.addWidget(self.project_name);self.layout.addWidget(Widgets.label("Conversación de ChatGPT",True));self.layout.addWidget(self.chat_url);self.layout.addWidget(Widgets.line())
+        self.exclusions=QPlainTextEdit();self.exclusions.setMinimumWidth(0);self.exclusions.setMaximumHeight(75);self.layout.addWidget(Widgets.label("Exclusiones del versionado",True));self.layout.addWidget(self.exclusions);self.diagnostics_button=Widgets.button("Diagnóstico Brave",lambda:self.emit("browser_diagnostics"));self.exit_button=Widgets.button("Salir",lambda:self.emit("quit"));self.save_button=Widgets.button("Guardar",self.save,primary=True);self.layout.addLayout(Widgets.horizontal(self.exit_button,self.diagnostics_button,None,self.save_button));self.add_status()
     def configure(self,configuration):
-        self.project_name.setText(configuration.get("project_name",""));self.chat_url.setText(configuration.get("chat_url",""));self.build_dir.setText(str(configuration.get("build_dir","build")));self.build_configuration.setCurrentText(configuration.get("cpp_build_configuration","Release"));self.generator.setText(configuration.get("cpp_cmake_generator",""));self.python_exe.setText(configuration.get("python_exe",""));self.python_entry.setText(configuration.get("python_entry","main.py"));self.python_arguments.setText(json.dumps(configuration.get("python_arguments",[]),ensure_ascii=False));self.exclusions.setPlainText("\n".join(configuration.get("exclude",[])));python=configuration.get("language")=="Python";self.cpp_fields.setVisible(not python);self.python_fields.setVisible(python)
+        self.project_name.setText(configuration.get("project_name",""));self.chat_url.setText(configuration.get("chat_url",""));self.exclusions.setPlainText("\n".join(configuration.get("exclude",[])))
     def save(self):
-        try:
-            arguments=json.loads(self.python_arguments.text() or "[]")
-            if not isinstance(arguments,list) or not all(isinstance(argument,str) for argument in arguments):raise ValueError("Los argumentos deben ser una lista JSON de cadenas")
-        except Exception as error:self.set_status(str(error),"error");return
-        self.emit("settings_save",{"chat_url":self.chat_url.text().strip(),"build_dir":self.build_dir.text().strip() or "build","cpp_build_configuration":self.build_configuration.currentText(),"cpp_cmake_generator":self.generator.text().strip(),"python_exe":self.python_exe.text().strip(),"python_entry":self.python_entry.text().strip() or "main.py","python_arguments":arguments,"exclude":[line.strip() for line in self.exclusions.toPlainText().splitlines() if line.strip()]})
+        self.emit("settings_save",{"chat_url":self.chat_url.text().strip(),"exclude":[line.strip() for line in self.exclusions.toPlainText().splitlines() if line.strip()]})
