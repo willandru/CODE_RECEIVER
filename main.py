@@ -9,8 +9,10 @@ from receiver.receive import ReceiveMixin
 from receiver.scanner import ScannerMixin
 from receiver.build import BuildMixin
 from receiver.versions import VersionsMixin
-class CodeReceiver(CoreMixin,ProjectMixin,TransferMixin,ReceiveMixin,ScannerMixin,BuildMixin,VersionsMixin,QObject):
-    pass
+from receiver.git import GitMixin
+class CodeReceiver(CoreMixin,ProjectMixin,TransferMixin,ReceiveMixin,ScannerMixin,BuildMixin,VersionsMixin,GitMixin,QObject):
+    def __init__(self,application):
+        super().__init__(application);self.initialize_git()
 def main():
     application=QApplication(sys.argv);application.setApplicationName("CodeReceiver");application.setApplicationVersion("1.3.8");application.setOrganizationName("CodeReceiver");application.setQuitOnLastWindowClosed(False)
     if os.name!="nt":
