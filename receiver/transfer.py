@@ -1,6 +1,7 @@
 import os,time,tempfile,subprocess
 from pathlib import Path
 from infrastructure import normalize_chat_url
+from infra.common import normalize_text
 from infra.brave_launcher import ensure_brave
 class TransferMixin:
     QUICK_MESSAGES={"Hola","Buenos días","Buenas tardes","Buenas noches","¿Cómo estás?","Muchas gracias","Continuemos.","Tengo una pregunta."}
@@ -32,7 +33,7 @@ class TransferMixin:
             self.status(f"PowerShell abierto · code . · {directory}","success")
         except Exception as error:self.status(f"No se pudo abrir PowerShell: {error}","error")
     def send_quick_message(self,message):
-        self.ensure_idle();message=str(message or "").strip()
+        self.ensure_idle();message=normalize_text(str(message or "").strip())
         if message=="__OPEN_PROJECT_ROOT__":return self.open_project_vscode(".")
         if message=="__OPEN_PROJECT_SRC__":return self.open_project_vscode("src")
         if message=="__SEND_SOURCE_TREE__":return self.send_source_tree()
@@ -42,7 +43,7 @@ class TransferMixin:
         self.stop_scanner();browser=self.browser
         def work(cancel,report):
             ensure_brave(browser,target,cancel,report);report("Localizando conversación configurada");browser.focus_composer(cancel,report,url=target);cancel.check();report("Comprobando que el editor esté vacío");inserted=browser.paste_text([message],cancel,report,interval=browser.EDITOR_KEY_DELAY);cancel.check()
-            if inserted!=len(message):raise RuntimeError("No se confirmó la longitud del mensaje insertado")
+            if inserted!=len(message):raise RuntimeError(f"Mensaje incompleto · esperados {len(message)} caracteres · insertados {inserted}")
             report("Verificando conversación y localizando Enviar");submission=self.submit_transfer(cancel,report);return {"message":message,"submission":submission}
         def completed(value):
             self.interface.set_authorized(self.browser.authorized());submission=value["submission"]
@@ -71,7 +72,8 @@ class TransferMixin:
             else:raise TimeoutError("PowerShell no terminó la inspección dentro del tiempo permitido")
             cancel.check();output=self.clipboard.read()
             if not output:raise RuntimeError("La terminal no produjo contenido en el portapapeles")
-            report(f"Inspección completada · {len(output)} caracteres copiados")
+            output=normalize_text(output)
+            report(f"Inspección completada · {len(output)} caracteres normalizados copiados")
             return output
         finally:
             try:Path(marker).unlink(missing_ok=True)
@@ -84,13 +86,14 @@ class TransferMixin:
         if not target:raise RuntimeError("Configura la URL de ChatGPT")
         self.require_browser();self.stop_scanner();browser=self.browser;self.status("Preparando inspección del proyecto","busy")
         def work(cancel,report):
-            output=self.execute_source_tree(root,language,cancel,report);cancel.check()
+            output=normalize_text(self.execute_source_tree(root,language,cancel,report));cancel.check()
             ensure_brave(browser,target,cancel,report);report("Localizando conversación configurada");browser.focus_composer(cancel,report,url=target);cancel.check()
             report("Pegando salida de PowerShell en ChatGPT")
-            inserted=browser.paste_text([output],cancel,report,interval=browser.EDITOR_KEY_DELAY)
-            if inserted!=len(output):raise RuntimeError(f"Salida incompleta · esperados {len(output)} caracteres · insertados {inserted}")
-            cancel.check();report("Verificando conversación y localizando Enviar");submission=self.submit_transfer(cancel,report)
-            return {"characters":len(output),"submission":submission}
+            expected=len(output);inserted=browser.paste_text([output],cancel,report,interval=browser.EDITOR_KEY_DELAY)
+            if inserted!=expected:raise RuntimeError(f"Salida incompleta · esperados {expected} caracteres normalizados · insertados {inserted}")
+            cancel.check();report(f"Integridad confirmada · {inserted} caracteres · Verificando conversación y localizando Enviar")
+            submission=self.submit_transfer(cancel,report)
+            return {"characters":inserted,"submission":submission}
         def completed(value):
             self.interface.set_authorized(self.browser.authorized());submission=value["submission"]
             if submission.get("confirmed"):self.status(f"Estructura enviada · {value['characters']} caracteres","success")

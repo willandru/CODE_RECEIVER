@@ -35,7 +35,9 @@ class ProjectMixin:
             record=self.configuration.get_project(identifier)
             self.auto_project_switching=True
             self.logger.info("Cambio automático de proyecto solicitado: %s",record.get("project_name",identifier))
-            if self.scanner.active:self.stop_scanner()
+            if self.scanner.active:
+                self.logger.info("Deteniendo scanner del proyecto anterior: %s",self.scanner.mode)
+                self.stop_scanner()
             self.load_project({"root":record["root"],"base":record.get("base",".")})
         except Exception:
             self.auto_project_switching=False
@@ -43,7 +45,7 @@ class ProjectMixin:
     def load_project(self,payload):
         if self.defer_scan(lambda:self.load_project(payload)):return
         self.ensure_idle();root=str(payload.get("root","")).strip();base=str(payload.get("base",".")).strip() or "."
-        if not root:raise ValueError("Selecciona el directorio del proyecto")
+        if not root:raise ValueError("Selecciona un proyecto")
         self.stop_scanner();self.clear_received();self.clear_transfer(True);self.last_transfer=None;self.last_build=None;self.deferred_version=None;self.status("Cargando proyecto","busy","project")
         def work(cancel,report):
             cancel.check();self.project.load(root,base,cancel,report,True);return self.project_result()

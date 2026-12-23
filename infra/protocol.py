@@ -18,13 +18,25 @@ class PathSelection:
             if not path.is_relative_to(base):raise ValueError("Ruta fuera de la base de código")
             name=normalize_path(path.relative_to(base).as_posix());project.resolve(name);return name
         while value.startswith("./"):value=value[2:]
-        name=normalize_path(value)
-        if project.resolve(name).is_file():return name
-        if base!=root:
-            code_base=base.relative_to(root).as_posix();prefix=code_base+"/"
-            if name.casefold().startswith(prefix.casefold()):
-                name=normalize_path(name[len(prefix):]);project.resolve(name)
-        return name
+        prefix=base.relative_to(root).as_posix()
+        if prefix!="." and value.casefold().startswith(prefix.casefold()+"/"):
+            name=normalize_path(value[len(prefix)+1:]);project.resolve(name);return name
+        if ".." not in value.split("/"):
+            name=normalize_path(value);project.resolve(name);return name
+        parts=[] if base==root else list(base.relative_to(root).parts)
+        for part in value.split("/"):
+            if part in ("","."):continue
+            if part=="..":
+                if not parts:raise ValueError("Ruta fuera de la raíz del proyecto")
+                parts.pop()
+            else:parts.append(part)
+        if not parts:raise ValueError("La ruta no identifica un archivo")
+        relative="/".join(parts)
+        base_parts=[] if base==root else list(base.relative_to(root).parts)
+        if parts[:len(base_parts)]==base_parts:
+            name="/".join(parts[len(base_parts):])
+        else:name=relative
+        name=normalize_path(name);project.resolve(name);return name
     @classmethod
     def extract(cls,text,project,supports):
         if not text:return []

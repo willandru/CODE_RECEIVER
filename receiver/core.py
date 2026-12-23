@@ -1,3 +1,4 @@
+
 import sys,os,time,logging,subprocess,threading
 from collections import deque
 from queue import SimpleQueue,Empty
@@ -38,14 +39,25 @@ class CoreMixin:
         for label,value in [("Enviar estructura del proyecto","__SEND_SOURCE_TREE__"),("VS Code · raíz del proyecto","__OPEN_PROJECT_ROOT__"),("VS Code · src","__OPEN_PROJECT_SRC__")]:
             action=self.interface.toolbar.quick_menu.addAction(label);action.triggered.connect(lambda checked=False,command=value:self.send_quick_message(command))
         self.scan_timer=QTimer(self);self.scan_timer.setInterval(65);self.scan_timer.timeout.connect(self.poll_selection);self.monitor_timer=QTimer(self);self.monitor_timer.setInterval(500);self.monitor_timer.timeout.connect(self.monitor_browser);self.transfer_timer=QTimer(self);self.transfer_timer.setSingleShot(True);self.transfer_timer.setInterval(self.AUTO_TRANSFER_DELAY);self.transfer_timer.timeout.connect(self.auto_transfer);self.application.aboutToQuit.connect(self.shutdown)
+    def monitor_brave_handle(self):
+        try:
+            foreground=self.browser.gui.GetForegroundWindow()
+            if foreground and self.browser.is_brave(foreground):return foreground
+            if self.browser.authorized():return self.browser.handle
+            windows=self.browser.windows()
+            if len(windows)==1:return windows[0][0]
+        except Exception as error:self.logger.debug("No se pudo identificar la ventana de Brave para monitorización: %s",error)
+        return None
     def active_brave_conversation(self,handle=None):
         try:
-            handle=handle or self.browser.gui.GetForegroundWindow()
-            if self.browser.gui.GetForegroundWindow()!=handle or not self.browser.is_brave(handle):return None
+            handle=handle or self.monitor_brave_handle()
+            if not handle or not self.browser.gui.IsWindow(handle) or not self.browser.is_brave(handle):return None
+            title=self.browser.gui.GetWindowText(handle)
+            if not title:return None
             from pywinauto import Desktop
             window=Desktop(backend="uia").window(handle=handle).wrapper_object();matches=[]
             for wrapper in window.descendants(control_type="Edit"):
-                if self.browser.gui.GetForegroundWindow()!=handle:return None
+                if not self.browser.gui.IsWindow(handle) or self.browser.gui.GetWindowText(handle)!=title:return None
                 try:
                     element=wrapper.element_info.element;identity=self.browser.identity(element)
                     if not any(name in identity for name in self.browser.ADDRESS_NAMES):continue
@@ -54,17 +66,17 @@ class CoreMixin:
                     url=normalize_chat_url(value)
                     if url and url not in matches:matches.append(url)
                 except Exception:continue
-            if self.browser.gui.GetForegroundWindow()!=handle:return None
+            if not self.browser.gui.IsWindow(handle) or self.browser.gui.GetWindowText(handle)!=title:return None
             return matches[0] if len(matches)==1 else None
         except Exception as error:
-            self.logger.debug("No se pudo consultar la conversación activa de Brave: %s",error);return None
+            self.logger.debug("No se pudo consultar la conversación de Brave: %s",error);return None
     def browser_probe_worker(self,handle,title):
         initialized=False;url=None
         try:
             import pythoncom
             pythoncom.CoInitializeEx(pythoncom.COINIT_MULTITHREADED);initialized=True
-            url=self.active_brave_conversation(handle)
-            if self.browser.gui.GetForegroundWindow()!=handle or self.browser.gui.GetWindowText(handle)!=title:url=None
+            if self.browser.gui.IsWindow(handle) and self.browser.gui.GetWindowText(handle)==title:url=self.active_brave_conversation(handle)
+            if not self.browser.gui.IsWindow(handle) or self.browser.gui.GetWindowText(handle)!=title:url=None
         except Exception as error:self.logger.debug("Error en monitor asíncrono de Brave: %s",error)
         finally:
             try:
@@ -86,13 +98,14 @@ class CoreMixin:
             if time.perf_counter()-started>self.BROWSER_PROBE_MAX_AGE:return None
             if epoch!=self.browser_probe_epoch or generation!=self.scan_generation:return None
             if project!=self.configuration.get("active_project"):return None
-            if self.browser.gui.GetForegroundWindow()!=handle or not self.browser.gui.IsWindow(handle):return None
+            if not self.browser.gui.IsWindow(handle) or not self.browser.is_brave(handle):return None
             if self.browser.gui.GetWindowText(handle)!=title:return None
+            self.logger.debug("Conversación Brave detectada: %s",url)
             return url
         if self.busy() or self.auto_project_switching:return None
         try:
-            handle=self.browser.gui.GetForegroundWindow()
-            if not self.browser.is_brave(handle):return None
+            handle=self.monitor_brave_handle()
+            if not handle:return None
             title=self.browser.gui.GetWindowText(handle)
             if not title:return None
             self.browser_probe_pending=(handle,title,self.browser_probe_epoch,self.scan_generation,self.configuration.get("active_project"),time.perf_counter());self.browser_probe_warned=False

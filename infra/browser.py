@@ -38,27 +38,18 @@ class Browser:
     def foreground(self):return self.authorized() and self.gui.GetForegroundWindow()==self.handle
     def restore_window(self,target):
         if not self.gui.IsIconic(target):return False
-        try:
-            placement=self.gui.GetWindowPlacement(target)
-            show_command=placement[1]
+        try:placement=self.gui.GetWindowPlacement(target);show_command=placement[1]
         except Exception:show_command=None
-        if show_command==self.constants.SW_SHOWMAXIMIZED:
-            self.gui.ShowWindow(target,self.constants.SW_SHOWMAXIMIZED)
-        else:
-            self.gui.ShowWindow(target,self.constants.SW_RESTORE)
+        if show_command==self.constants.SW_SHOWMAXIMIZED:self.gui.ShowWindow(target,self.constants.SW_SHOWMAXIMIZED)
+        else:self.gui.ShowWindow(target,self.constants.SW_RESTORE)
         return True
     def activate(self):
         if not self.authorized():
             if self.handle and not self.gui.IsWindow(self.handle):self.handle=None
             raise RuntimeError("La ventana autorizada de Brave ya no está disponible. Autoriza nuevamente una ventana.")
         if self.foreground():return True
-        target=self.handle
-        current_thread=self.api.GetCurrentThreadId()
-        target_thread,target_pid=self.process.GetWindowThreadProcessId(target)
-        foreground=self.gui.GetForegroundWindow()
-        foreground_thread=0
-        if foreground and self.gui.IsWindow(foreground):
-            foreground_thread=self.process.GetWindowThreadProcessId(foreground)[0]
+        target=self.handle;current_thread=self.api.GetCurrentThreadId();target_thread,target_pid=self.process.GetWindowThreadProcessId(target);foreground=self.gui.GetForegroundWindow();foreground_thread=0
+        if foreground and self.gui.IsWindow(foreground):foreground_thread=self.process.GetWindowThreadProcessId(foreground)[0]
         attached=[]
         try:
             self.restore_window(target)
@@ -73,9 +64,7 @@ class Browser:
             try:self.api.keybd_event(18,0,0,0)
             except Exception:pass
             try:
-                self.gui.BringWindowToTop(target)
-                self.gui.SetActiveWindow(target)
-                self.gui.SetForegroundWindow(target)
+                self.gui.BringWindowToTop(target);self.gui.SetActiveWindow(target);self.gui.SetForegroundWindow(target)
             except Exception:pass
             finally:
                 try:self.api.keybd_event(18,0,self.constants.KEYEVENTF_KEYUP,0)
@@ -88,10 +77,7 @@ class Browser:
         for _ in range(5):
             time.sleep(.10)
             if self.foreground():return True
-            try:
-                self.restore_window(target)
-                self.gui.BringWindowToTop(target)
-                self.gui.SetForegroundWindow(target)
+            try:self.restore_window(target);self.gui.BringWindowToTop(target);self.gui.SetForegroundWindow(target)
             except Exception:pass
         return self.foreground()
     def wait_foreground(self,cancel,timeout=5):
@@ -180,12 +166,10 @@ class Browser:
         self.wait_foreground(cancel,2);self.keys(cancel,17,76);self.navigation_wait(cancel,.075)
         try:
             focused=self.focused_element()
-            if not self.browser_chrome_element(focused) or not any(name in self.identity(focused) for name in self.ADDRESS_NAMES):
-                raise RuntimeError("No se confirmó el foco de la barra de direcciones")
+            if not self.browser_chrome_element(focused) or not any(name in self.identity(focused) for name in self.ADDRESS_NAMES):raise RuntimeError("No se confirmó el foco de la barra de direcciones")
             text=self.copy_selection(cancel,1.0)
             if text is not None:return str(text).strip()
-            value=self.address_value(cancel)
-            return value
+            return self.address_value(cancel)
         finally:
             if self.foreground():self.keys(cancel,27)
     def conversation_matches(self,current,target):
@@ -216,8 +200,7 @@ class Browser:
         if self.tab_selected(wrapper):return
         try:wrapper.iface_selection_item.Select()
         except Exception:
-            self.guard(cancel)
-            rect=wrapper.rectangle()
+            self.guard(cancel);rect=wrapper.rectangle()
             if rect.width()<4 or rect.height()<4:raise RuntimeError("Pestaña inaccesible")
             wrapper.click_input()
         self.navigation_wait(cancel,self.TAB_SETTLE);deadline=time.monotonic()+2
@@ -237,8 +220,7 @@ class Browser:
         current=self.confirmed_url(cancel)
         if self.conversation_matches(current,target):
             report("Conversación localizada en la pestaña activa");return True
-        tabs,original=self.browser_tabs(cancel);report(f"Buscando conversación entre {len(tabs)} pestañas")
-        original_element=original.element_info.element;identifiers={tuple(tab.element_info.element.GetRuntimeId()) for tab in tabs}
+        tabs,original=self.browser_tabs(cancel);report(f"Buscando conversación entre {len(tabs)} pestañas");original_element=original.element_info.element;identifiers={tuple(tab.element_info.element.GetRuntimeId()) for tab in tabs}
         for index,tab in enumerate(tabs,1):
             cancel.check()
             if self.same_element(tab.element_info.element,original_element):continue
@@ -254,8 +236,7 @@ class Browser:
         self.clear_composer();self.activate();self.wait_foreground(cancel)
         if self.locate_conversation(target,cancel,report):
             self.local.conversation=target;return target
-        report("Abriendo conversación en una pestaña nueva");self.keys(cancel,17,84);self.navigation_wait(cancel,.25);self.keys(cancel,17,76);self.navigation_wait(cancel,.075)
-        focused=self.focused_element()
+        report("Abriendo conversación en una pestaña nueva");self.keys(cancel,17,84);self.navigation_wait(cancel,.25);self.keys(cancel,17,76);self.navigation_wait(cancel,.075);focused=self.focused_element()
         if not self.browser_chrome_element(focused) or not any(name in self.identity(focused) for name in self.ADDRESS_NAMES):raise RuntimeError("No se confirmó la barra de direcciones de la nueva pestaña")
         self.clipboard.write(target);self.keys(cancel,17,86);self.navigation_wait(cancel,.10);self.keys(cancel,13);self.navigation_wait(cancel,.40);deadline=time.monotonic()+20
         while time.monotonic()<deadline:
@@ -386,27 +367,26 @@ class Browser:
         expected=previous+part;difference=next((position for position,(first,second) in enumerate(zip(expected,actual)) if first!=second),min(len(expected),len(actual)));reason=self.insertion_diagnostic(previous,part,actual)
         return RuntimeError(f"Bloque {index}/{total} no verificado · anteriores {len(previous)} caracteres · bloque nuevo {len(part)} · esperados {len(expected)} · observados {len(actual)} · primera diferencia {difference} · diagnóstico: {reason}")
     def paste_text(self,parts,cancel,report=lambda message:None,interval=.15):
-        self.composer(cancel)
-        if self.read_composer(cancel):raise RuntimeError("El cuadro de mensaje debe estar vacío")
-        parts=[normalize_text(str(part)) for part in parts];expected="";total=len(parts)
+        self.composer(cancel);parts=[normalize_text(str(part)) for part in parts]
+        if not parts:return 0
+        previous=self.read_composer(cancel);expected=previous;total=len(parts);inserted_total=0
         for index,part in enumerate(parts,1):
-            self.composer(cancel);previous=expected
-            if previous:
-                valid,actual=self.verify_composer(previous,cancel)
-                if not valid:raise RuntimeError(f"Contenido alterado antes del bloque {index}/{total} · esperados {len(previous)} caracteres · observados {len(actual)}. Transferencia detenida sin insertar otro bloque.")
-            self.editor_end(cancel);self.clipboard.write(part);self.editor_wait(cancel,self.EDITOR_KEY_DELAY);self.editor_keys(cancel,17,86);self.editor_wait(cancel,max(.15,interval));expected=previous+part
+            self.composer(cancel)
+            if index>1 or previous:
+                valid,actual=self.verify_composer(expected,cancel)
+                if not valid:raise RuntimeError(f"Contenido alterado antes del bloque {index}/{total} · esperados {len(expected)} caracteres · observados {len(actual)}. Transferencia detenida.")
+            insertion=part
+            if index==1 and previous and not previous.endswith("\n") and not part.startswith("\n"):insertion="\n"+part
+            self.editor_end(cancel);self.clipboard.write(insertion);self.editor_wait(cancel,self.EDITOR_KEY_DELAY);self.editor_keys(cancel,17,86);self.editor_wait(cancel,max(.15,interval));expected+=insertion;inserted_total+=len(part)
             verified,actual=self.verify_composer(expected,cancel)
             if not verified:
-                report(f"Bloques confirmados: {index-1}/{total}");raise self.insertion_error(index,total,previous,part,actual)
+                report(f"Bloques confirmados: {index-1}/{total}");raise self.insertion_error(index,total,expected[:-len(insertion)],insertion,actual)
             report(f"Bloque {index}/{total} verificado")
-        if total:
-            verified,actual=self.verify_composer(expected,cancel)
-            if not verified:raise RuntimeError(f"Verificación final fallida · esperados {len(expected)} caracteres · observados {len(actual)}")
-        self.editor_end(cancel);return len(expected)
+        verified,actual=self.verify_composer(expected,cancel)
+        if not verified:raise RuntimeError(f"Verificación final fallida · esperados {len(expected)} caracteres · observados {len(actual)}")
+        self.editor_end(cancel);return inserted_total
     def paste_file(self,path,cancel,report=lambda message:None,timeout=8):
-        path=Path(path).resolve(strict=True);self.composer(cancel)
-        if self.read_composer(cancel):raise RuntimeError("El cuadro de mensaje debe estar vacío")
-        self.clipboard.write_file(path);self.editor_keys(cancel,17,86);deadline=time.monotonic()+timeout
+        path=Path(path).resolve(strict=True);self.composer(cancel);self.clipboard.write_file(path);self.editor_keys(cancel,17,86);deadline=time.monotonic()+timeout
         while time.monotonic()<deadline:
             self.guard(cancel)
             if any(path.name.casefold() in (element.element_info.name or "").casefold() for element in self.window().descendants()):

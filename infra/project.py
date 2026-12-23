@@ -66,7 +66,23 @@ class Project:
         return entries
     def invalidate(self):
         with self.lock:self.indexed=False
-    def resolve(self,name):return safe_path(self.require()[1],name)
+    def resolve(self,name):
+        root,base=self.require()
+        name=str(name).strip().replace("\\","/")
+        if not name:raise ValueError("Ruta vacía")
+        try:
+            base_candidate=safe_path(base,name)
+            if base_candidate.exists():return base_candidate
+        except (ValueError,OSError):
+            base_candidate=None
+        try:
+            root_candidate=safe_path(root,name)
+            if root_candidate.exists():return root_candidate
+        except (ValueError,OSError):
+            root_candidate=None
+        if base_candidate is not None:return base_candidate
+        if root_candidate is not None:return root_candidate
+        raise ValueError(f"Ruta fuera del proyecto o inválida: {name}")
     def project_relative(self,name):return self.resolve(name).relative_to(self.require()[0]).as_posix()
     def tree(self):
         with self.lock:
