@@ -1,3 +1,4 @@
+
 import sys,os,logging
 from PySide6.QtWidgets import QApplication,QMessageBox,QMenu
 from PySide6.QtCore import QLockFile,QObject
@@ -14,7 +15,7 @@ from receiver.versions import VersionsMixin
 from receiver.git import GitMixin
 class CodeReceiver(CoreMixin,ProjectMixin,TransferMixin,ReceiveMixin,ScannerMixin,BuildMixin,VersionsMixin,GitMixin,QObject):
     def __init__(self,application):
-        super().__init__(application);self.initialize_git();self.log_system=LogSystem(DATA_DIRECTORY);toolbar=self.interface.toolbar;self.log_window=LogWindow(self.log_system,toolbar);toolbar.customContextMenuRequested.disconnect(toolbar.context_menu);toolbar.customContextMenuRequested.connect(self.open_context_menu);application.aboutToQuit.connect(self.close_log)
+        super().__init__(application);self.initialize_git();self.log_system=LogSystem(DATA_DIRECTORY);toolbar=self.interface.toolbar;self.log_window=LogWindow(self.log_system,toolbar);self.log_window.copy_requested.connect(self.copy_log);toolbar.customContextMenuRequested.disconnect(toolbar.context_menu);toolbar.customContextMenuRequested.connect(self.open_context_menu);application.aboutToQuit.connect(self.close_log)
     def open_context_menu(self,position):
         toolbar=self.interface.toolbar;menu=QMenu(toolbar);log=menu.addAction("LOG");log.setCheckable(True);log.setChecked(self.log_window.enabled);copy=menu.addAction("Copiar LOG");menu.addSeparator();close=menu.addAction("Salir de CodeReceiver");selected=menu.exec(toolbar.mapToGlobal(position))
         if selected==log:self.log_window.toggle()
