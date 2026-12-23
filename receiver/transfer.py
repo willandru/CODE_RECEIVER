@@ -51,9 +51,9 @@ class TransferMixin:
         self.run("quick_message",None,work,completed)
     def source_tree_commands(self,language):
         if language=="C++":
-            return "Write-Output '=== PROJECT ROOT ===';Get-ChildItem | Format-Table -AutoSize | Out-String -Width 4096;Set-Location -LiteralPath 'src';Write-Output '=== SRC DIRECTORY ===';Get-ChildItem | Format-Table -AutoSize | Out-String -Width 4096;Write-Output '=== SRC TREE ===';tree . /F"
+            return "Write-Output '=== PROJECT ROOT ===';Get-ChildItem | Format-Table -AutoSize | Out-String -Width 4096;Set-Location -LiteralPath 'src';Write-Output '=== SRC DIRECTORY ===';Get-ChildItem | Format-Table -AutoSize | Out-String -Width 4096;Write-Output '=== SRC TREE ===';tree . /F /A"
         if language=="Python":
-            return "Write-Output '=== PROJECT ROOT (main.py) ===';Get-ChildItem | Format-Table -AutoSize | Out-String -Width 4096;Write-Output '=== PROJECT TREE ===';tree . /F"
+            return "Write-Output '=== PROJECT ROOT (main.py) ===';Get-ChildItem | Format-Table -AutoSize | Out-String -Width 4096;Write-Output '=== PROJECT TREE ===';tree . /F /A"
         raise ValueError(f"Lenguaje no compatible: {language}")
     def execute_source_tree(self,root,language,cancel,report):
         descriptor,marker=tempfile.mkstemp(prefix="CodeReceiver-",suffix=".ready");os.close(descriptor);Path(marker).unlink()
